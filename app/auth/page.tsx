@@ -45,6 +45,7 @@ export default function AuthPage() {
         ) : session ? (
           <div className="space-y-4">
             <p className="text-green-400">Logged in successfully!</p>
+            <a href="/studio" className="block rounded-lg bg-purple-600 py-3 text-center font-semibold hover:bg-purple-700">Open MixGPT Studio</a>
             <p>Name: {session.user.name}</p>
             <p>Email: {session.user.email}</p>
             <button
