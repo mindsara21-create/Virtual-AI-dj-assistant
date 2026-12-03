@@ -8,6 +8,8 @@ export type DeckState = {
   mid: number;
   low: number;
   tempo: number; // -16 to +16 (% speed change)
+  filter: number; // -100 (low-pass) to +100 (high-pass), 0 = off
+  echo: number; // 0 - 100
 };
 
 export type MixerState = {
@@ -24,6 +26,8 @@ const emptyDeck = (id: DeckId): DeckState => ({
   mid: 0,
   low: 0,
   tempo: 0,
+  filter: 0,
+  echo: 0,
 });
 
 export const defaultMixer: MixerState = {
@@ -52,7 +56,7 @@ function targets(deck: unknown): DeckId[] {
 const num = (v: unknown) => (v === undefined || v === null || v === "" ? NaN : Number(v));
 
 // Commands coming from the AI are untrusted, so every one is validated before use.
-// "load", "mix", "sync", "cue" and "loop" are handled in the Studio page.
+// "load", "mix", "generate", "sync", "cue" and "loop" are handled in the Studio page.
 export function applyActions(state: MixerState, actions: unknown[]): MixerState {
   const next: MixerState = { ...state, A: { ...state.A }, B: { ...state.B } };
 
@@ -85,6 +89,16 @@ export function applyActions(state: MixerState, actions: unknown[]): MixerState 
       for (const d of targets(a.deck)) {
         if (!Number.isNaN(value)) next[d].tempo = clamp(value, -16, 16);
         else if (!Number.isNaN(delta)) next[d].tempo = clamp(next[d].tempo + delta, -16, 16);
+      }
+    } else if (a.type === "filter") {
+      for (const d of targets(a.deck)) {
+        if (!Number.isNaN(value)) next[d].filter = clamp(value, -100, 100);
+        else if (!Number.isNaN(delta)) next[d].filter = clamp(next[d].filter + delta, -100, 100);
+      }
+    } else if (a.type === "echo") {
+      for (const d of targets(a.deck)) {
+        if (!Number.isNaN(value)) next[d].echo = clamp(value, 0, 100);
+        else if (!Number.isNaN(delta)) next[d].echo = clamp(next[d].echo + delta, 0, 100);
       }
     } else if (a.type === "crossfader") {
       if (!Number.isNaN(value)) next.crossfader = clamp(value, 0, 100);

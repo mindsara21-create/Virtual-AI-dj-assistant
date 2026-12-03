@@ -17,6 +17,57 @@ const where = (d: Target) => (d === "both" ? "" : ` on Deck ${d}`);
 
 // These rules are checked before the other quick commands
 export const djRules: Rule[] = [
+
+  // mix with a transition style: "mix to deck B with echo in 10 seconds"
+  (t) => {
+    const m = t.match(/\b(?:mix|transition|blend|crossfade|switch)\b.*?\bdeck\s*([ab])\b/i);
+    if (!m) return null;
+    const styles: [RegExp, string][] = [
+      [/\bbass\s*swap\b/i, "bass_swap"],
+      [/\bhigh[\s-]?pass\b|\bbuild\b/i, "highpass_sweep"],
+      [/\bfilter\b|\bsweep\b|\bmuffle/i, "filter_sweep"],
+      [/\becho\b|\bdelay\b/i, "echo_out"],
+      [/\bback\s*spin\b|\bspin\s*back\b/i, "backspin"],
+      [/\bbrake\b|\bturntable\b/i, "brake"],
+      [/\bloop\s*roll\b|\broll\b/i, "loop_roll"],
+      [/\bcut\b|\binstant\b/i, "cut"],
+      [/\bfade\b/i, "fade"],
+    ];
+    const style = styles.find(([re]) => re.test(t))?.[1];
+    if (!style) return null;
+    const secs = t.match(/(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)\b/i);
+    const seconds = secs ? Math.min(60, Math.max(1, Number(secs[1]))) : 8;
+    const to = m[1].toUpperCase();
+    return {
+      reply: `Mixing into Deck ${to} (${style.replace("_", " ")}, ${seconds}s)...`,
+      actions: [{ type: "mix", to, seconds, style }],
+    };
+  },
+
+  // filter: "filter -60 on deck A", "filter off"
+  (t) => {
+    if (!/\bfilter\b/i.test(t)) return null;
+    const deck = deckOf(t);
+    if (/\b(reset|clear|remove|off|no|stop)\b/i.test(t)) {
+      return { reply: `Filter off${where(deck)}.`, actions: [{ type: "filter", deck, value: 0 }] };
+    }
+    const m = t.match(/\bfilter\b[^\d+-]*([+-]?\d+)/i);
+    if (!m) return null;
+    const value = Math.max(-100, Math.min(100, Number(m[1])));
+    return { reply: `Filter ${value}${where(deck)}.`, actions: [{ type: "filter", deck, value }] };
+  },
+
+  // echo: "echo 60 on deck A", "echo off"
+  (t) => {
+    if (!/\becho\b/i.test(t)) return null;
+    const deck = deckOf(t);
+    if (/\b(reset|clear|remove|off|no|stop)\b/i.test(t)) {
+      return { reply: `Echo off${where(deck)}.`, actions: [{ type: "echo", deck, value: 0 }] };
+    }
+    const m = t.match(/\becho\b[^\d]*(\d+)/i);
+    const value = m ? Math.max(0, Math.min(100, Number(m[1]))) : 50;
+    return { reply: `Echo ${value}${where(deck)}.`, actions: [{ type: "echo", deck, value }] };
+  },
   // sync deck B to A
   (t) => {
     if (!/\bsync\b/i.test(t)) return null;

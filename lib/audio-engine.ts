@@ -35,11 +35,16 @@ export class Deck {
   readonly low: BiquadFilterNode;
   readonly mid: BiquadFilterNode;
   readonly high: BiquadFilterNode;
+  readonly filter: BiquadFilterNode;
   readonly gain: GainNode;
+  readonly echoSend: GainNode;
+  readonly delay: DelayNode;
+  readonly feedback: GainNode;
 
   private source: AudioBufferSourceNode | null = null;
   private startedAt = 0; // audio clock time when the current "anchor" began
   private offset = 0; // position in the song at that anchor
+  private brake: { startPos: number; startTime: number; r0: number; dur: number } | null = null;
   private ctx: AudioContext;
 
   constructor(ctx: AudioContext, destination: AudioNode) {
@@ -58,12 +63,32 @@ export class Deck {
     this.high.type = "highshelf";
     this.high.frequency.value = 4000;
 
+    this.filter = ctx.createBiquadFilter();
+    this.filter.type = "lowpass";
+    this.filter.frequency.value = 20000;
+
     this.gain = ctx.createGain();
+
+    // Echo: a delay with feedback. Its output goes straight to the master, so
+    // the echo keeps ringing even after the deck itself is faded out.
+    this.echoSend = ctx.createGain();
+    this.echoSend.gain.value = 0;
+    this.delay = ctx.createDelay(2);
+    this.delay.delayTime.value = 0.35;
+    this.feedback = ctx.createGain();
+    this.feedback.gain.value = 0.45;
 
     this.low.connect(this.mid);
     this.mid.connect(this.high);
-    this.high.connect(this.gain);
+    this.high.connect(this.filter);
+    this.filter.connect(this.gain);
     this.gain.connect(destination);
+
+    this.filter.connect(this.echoSend);
+    this.echoSend.connect(this.delay);
+    this.delay.connect(this.feedback);
+    this.feedback.connect(this.delay);
+    this.delay.connect(destination);
   }
 
   get duration() {
@@ -72,6 +97,13 @@ export class Deck {
 
   get position() {
     if (!this.buffer) return 0;
+
+    if (this.brake && this.playing) {
+      const e = Math.min(this.ctx.currentTime - this.brake.startTime, this.brake.dur);
+      const t = this.brake.startPos + this.brake.r0 * (e - (0.49 * e * e) / this.brake.dur);
+      return Math.min(t, this.buffer.duration);
+    }
+
     let t = this.offset;
     if (this.playing) t += (this.ctx.currentTime - this.startedAt) * this.rate;
     if (this.loop && t >= this.loop.end) {
@@ -103,6 +135,7 @@ export class Deck {
     if (!this.buffer) return false;
     if (this.playing) return true;
 
+    this.brake = null;
     const src = this.ctx.createBufferSource();
     src.buffer = this.buffer;
     src.playbackRate.value = this.rate;
@@ -131,6 +164,7 @@ export class Deck {
   pause() {
     if (!this.playing || !this.source) return;
     this.offset = this.position;
+    this.brake = null;
     const src = this.source;
     this.source = null;
     this.playing = false;
@@ -152,6 +186,7 @@ export class Deck {
   }
 
   setRate(r: number) {
+    if (this.brake) return;
     if (Math.abs(r - this.rate) < 1e-6) return;
     if (this.playing) this.reanchor();
     this.rate = r;
@@ -188,6 +223,52 @@ export class Deck {
     this.loop = null;
     if (this.source) this.source.loop = false;
   }
+
+  // Turntable "brake": the song slows down smoothly. Pausing the deck afterwards stops it.
+  startBrake(dur: number) {
+    if (!this.playing || !this.source || this.brake) return;
+    this.clearLoop();
+    const startPos = this.position;
+    const t0 = this.ctx.currentTime;
+    const r0 = this.rate;
+    const p = this.source.playbackRate;
+    p.cancelScheduledValues(t0);
+    p.setValueAtTime(r0, t0);
+    p.linearRampToValueAtTime(r0 * 0.02, t0 + dur);
+    this.brake = { startPos, startTime: t0, r0, dur };
+  }
+
+  // Backspin: the last moment of the song plays backwards and slows to a stop.
+  // The deck is paused (the caller must also set its "playing" state to false).
+  backspin(dur = 1.4) {
+    if (!this.buffer || !this.playing) return;
+    const pos = this.position;
+    const seg = Math.min(1.2, pos);
+    this.pause();
+    if (seg < 0.2) return;
+
+    const sr = this.buffer.sampleRate;
+    const n = Math.floor(seg * sr);
+    const startIdx = Math.floor((pos - seg) * sr);
+    const rev = this.ctx.createBuffer(this.buffer.numberOfChannels, n, sr);
+    for (let c = 0; c < rev.numberOfChannels; c++) {
+      const from = this.buffer.getChannelData(c);
+      const to = rev.getChannelData(c);
+      for (let i = 0; i < n; i++) to[i] = from[startIdx + n - 1 - i];
+    }
+
+    const s = this.ctx.createBufferSource();
+    s.buffer = rev;
+    s.connect(this.low);
+    const t = this.ctx.currentTime;
+    s.playbackRate.setValueAtTime(2.2, t);
+    s.playbackRate.exponentialRampToValueAtTime(0.05, t + dur);
+    s.start(t);
+    s.stop(t + dur + 0.1);
+
+    // The song resumes from a little earlier, like a real backspin
+    this.offset = Math.max(0, pos - 0.8);
+  }
 }
 
 export class DjEngine {
@@ -209,7 +290,7 @@ export class DjEngine {
     if (this.ctx.state === "suspended") void this.ctx.resume();
   }
 
-  // Applies the mixer knobs/faders/tempo to the real sound
+  // Applies the mixer knobs/faders/tempo/FX to the real sound
   apply(state: MixerState) {
     const t = this.ctx.currentTime;
     const x = state.crossfader / 100;
@@ -221,11 +302,31 @@ export class DjEngine {
     (["A", "B"] as DeckId[]).forEach((id) => {
       const deck = this.decks[id];
       const s = state[id];
+
       deck.low.gain.setTargetAtTime(s.low, t, 0.02);
       deck.mid.gain.setTargetAtTime(s.mid, t, 0.02);
       deck.high.gain.setTargetAtTime(s.high, t, 0.02);
       deck.gain.gain.setTargetAtTime((s.volume / 100) * cross[id], t, 0.02);
       deck.setRate(1 + s.tempo / 100);
+
+      // Filter: negative = low-pass (muffled), positive = high-pass (thin)
+      if (s.filter === 0) {
+        deck.filter.type = "lowpass";
+        deck.filter.frequency.setTargetAtTime(20000, t, 0.02);
+      } else if (s.filter < 0) {
+        deck.filter.type = "lowpass";
+        deck.filter.frequency.setTargetAtTime(20000 * Math.pow(200 / 20000, -s.filter / 100), t, 0.02);
+      } else {
+        deck.filter.type = "highpass";
+        deck.filter.frequency.setTargetAtTime(20 * Math.pow(8000 / 20, s.filter / 100), t, 0.02);
+      }
+
+      // Echo: repeats a dotted-eighth note apart, in time with the song
+      deck.echoSend.gain.setTargetAtTime((s.echo / 100) * 0.9, t, 0.03);
+      if (deck.bpm) {
+        const beat = 60 / (deck.bpm * (1 + s.tempo / 100));
+        deck.delay.delayTime.setTargetAtTime(Math.min(1.9, beat * 0.75), t, 0.05);
+      }
     });
   }
 }

@@ -121,3 +121,13 @@ export const mixes = pgTable("mixes", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+
+// ---------- Admin settings (API keys and options, stored encrypted) ----------
+
+export const appSettings = pgTable("app_settings", {
+  name: text("name").primaryKey(),
+  value: text("value").notNull(), // encrypted
+  isSecret: boolean("is_secret").notNull().default(true),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedBy: text("updated_by"),
+});

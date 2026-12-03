@@ -119,6 +119,14 @@ export function useDjEngine(state: MixerState, setState: Dispatch<SetStateAction
     engineRef.current?.decks[id].clearLoop();
   }, []);
 
+  const backspin = useCallback((id: DeckId) => {
+    engineRef.current?.decks[id].backspin();
+  }, []);
+
+  const brake = useCallback((id: DeckId, seconds: number) => {
+    engineRef.current?.decks[id].startBrake(seconds);
+  }, []);
+
   // Match this deck's BPM to the other deck. Returns a message to show the user.
   const sync = useCallback(
     (to: DeckId): string => {
@@ -147,5 +155,19 @@ export function useDjEngine(state: MixerState, setState: Dispatch<SetStateAction
     [setState]
   );
 
-  return { info, peaks, loadFile, seekBy, seekTo, restart, setCue, goCue, setLoop, clearLoop, sync };
+  return {
+    info,
+    peaks,
+    loadFile,
+    seekBy,
+    seekTo,
+    restart,
+    setCue,
+    goCue,
+    setLoop,
+    clearLoop,
+    backspin,
+    brake,
+    sync,
+  };
 }

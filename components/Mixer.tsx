@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Play, Pause, SkipForward, RotateCcw, Upload } from "lucide-react";
 import { clamp, patchDeck, type DeckId, type MixerState } from "@/lib/mixer";
 import type { DeckInfo } from "@/lib/useDjEngine";
+import { TRANSITIONS, type TransitionId } from "@/lib/transitions";
 import Waveform from "@/components/Waveform";
 
 export type DeckActions = {
@@ -235,6 +236,47 @@ function Deck({
         </div>
       </div>
 
+      <div className="mb-4 grid grid-cols-2 gap-3">
+        <label className="text-[11px] text-gray-400">
+          <span className="mb-1 flex justify-between">
+            <span>Filter</span>
+            <span>
+              {deck.filter === 0 ? "off" : (deck.filter < 0 ? "LP " : "HP ") + Math.abs(deck.filter).toFixed(0)}
+            </span>
+          </span>
+          <input
+            type="range"
+            min={-100}
+            max={100}
+            step={1}
+            value={deck.filter}
+            onChange={(e) => update({ filter: Number(e.target.value) })}
+            onDoubleClick={() => update({ filter: 0 })}
+            className="w-full accent-purple-500"
+            aria-label={`Deck ${id} filter`}
+            title="Left = muffled, right = thin. Double-click to reset"
+          />
+        </label>
+        <label className="text-[11px] text-gray-400">
+          <span className="mb-1 flex justify-between">
+            <span>Echo</span>
+            <span>{deck.echo === 0 ? "off" : deck.echo.toFixed(0)}</span>
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={deck.echo}
+            onChange={(e) => update({ echo: Number(e.target.value) })}
+            onDoubleClick={() => update({ echo: 0 })}
+            className="w-full accent-purple-500"
+            aria-label={`Deck ${id} echo`}
+            title="Double-click to reset"
+          />
+        </label>
+      </div>
+
       <div className="flex items-end justify-around">
         <div className="flex gap-3">
           <Knob label="High" value={deck.high} onChange={(v) => update({ high: v })} />
@@ -267,13 +309,18 @@ export default function Mixer({
   info,
   peaks,
   actions,
+  onTransition,
 }: {
   state: MixerState;
   setState: (s: MixerState) => void;
   info: Record<DeckId, DeckInfo>;
   peaks: Record<DeckId, number[]>;
   actions: DeckActions;
+  onTransition: (style: TransitionId, to: DeckId, seconds: number) => void;
 }) {
+  const [style, setStyle] = useState<TransitionId>("crossfade");
+  const [secs, setSecs] = useState(8);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-4 md:flex-row">
@@ -296,6 +343,45 @@ export default function Mixer({
           className="w-full accent-purple-500"
           aria-label="Crossfader"
         />
+      </div>
+
+      <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400">
+          <span className="uppercase tracking-wide">Transition</span>
+          <span>{TRANSITIONS.find((t) => t.id === style)?.hint}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={style}
+            onChange={(e) => setStyle(e.target.value as TransitionId)}
+            className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-xs outline-none focus:border-purple-400"
+            aria-label="Transition style"
+          >
+            {TRANSITIONS.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+          <label className="flex items-center gap-1 text-xs text-gray-400">
+            <input
+              type="number"
+              min={1}
+              max={60}
+              value={secs}
+              onChange={(e) => setSecs(Math.min(60, Math.max(1, Number(e.target.value) || 8)))}
+              className="w-14 rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-xs outline-none focus:border-purple-400"
+              aria-label="Transition length in seconds"
+            />
+            sec
+          </label>
+          <button onClick={() => onTransition(style, "A", secs)} className={smallBtn}>
+            Mix → Deck A
+          </button>
+          <button onClick={() => onTransition(style, "B", secs)} className={smallBtn}>
+            Mix → Deck B
+          </button>
+        </div>
       </div>
     </div>
   );

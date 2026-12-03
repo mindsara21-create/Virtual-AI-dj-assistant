@@ -1,3 +1,4 @@
+import { createRules } from "@/lib/create-commands";
 import { djRules } from "@/lib/dj-commands";
 export type QuickResult = { reply: string; actions: unknown[] };
 
@@ -157,9 +158,10 @@ const rules: Rule[] = [
 ];
 
 export function matchQuickCommand(text: string): QuickResult | null {
-  for (const rule of [...djRules, ...rules]) {
+  for (const rule of [...createRules, ...djRules, ...rules]) {
     const result = rule(text);
     if (result) return result;
   }
   return null;
 }
+

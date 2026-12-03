@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PanelLeft, PanelRight, PanelBottom, LogOut } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
-import { applyActions, clamp, defaultMixer, patchDeck, type DeckId, type MixerState } from "@/lib/mixer";
+import { applyActions, clamp, defaultMixer, type DeckId, type MixerState } from "@/lib/mixer";
 import { useDjEngine } from "@/lib/useDjEngine";
+import { generateBeat, isGenre, isMood } from "@/lib/beat-generator";
+import { isTransition, runTransition, type TransitionHost, type TransitionId } from "@/lib/transitions";
 import Mixer, { type DeckActions } from "@/components/Mixer";
 import MixGPTChat from "@/components/MixGPTChat";
 import Library from "@/components/Library";
@@ -22,18 +24,28 @@ function normalize(s: string) {
 }
 
 const deckOf = (v: unknown): DeckId => (v === "B" ? "B" : "A");
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export default function StudioPage() {
   const { data: session, isPending } = authClient.useSession();
   const [mixer, setMixer] = useState<MixerState>(defaultMixer);
   const [dock, setDock] = useState<Dock>("right");
   const [notice, setNotice] = useState("");
+  const [libraryVersion, setLibraryVersion] = useState(0);
   const dj = useDjEngine(mixer, setMixer);
   const { info, peaks, loadFile } = dj;
 
+  // Latest values for the transitions, which run for several seconds
+  const mixerRef = useRef(mixer);
+  const infoRef = useRef(info);
+  useEffect(() => {
+    mixerRef.current = mixer;
+    infoRef.current = info;
+  });
+
   function flash(msg: string) {
     setNotice(msg);
-    setTimeout(() => setNotice(""), 5000);
+    setTimeout(() => setNotice(""), 6000);
   }
 
   const actions: DeckActions = {
@@ -47,6 +59,23 @@ export default function StudioPage() {
     setLoop: dj.setLoop,
     clearLoop: dj.clearLoop,
   };
+
+  const host: TransitionHost = {
+    setMixer,
+    getMixer: () => mixerRef.current,
+    hasTrack: (id) => infoRef.current[id].duration > 0,
+    hasCue: (id) => infoRef.current[id].cue !== null,
+    sync: dj.sync,
+    goCue: dj.goCue,
+    setLoop: dj.setLoop,
+    clearLoop: dj.clearLoop,
+    backspin: dj.backspin,
+    brake: dj.brake,
+  };
+
+  async function startTransition(style: TransitionId, to: DeckId, seconds: number) {
+    flash(await runTransition(host, style, to, seconds));
+  }
 
   // "load dance monkey on deck A": finds the best matching track in the library
   async function loadByQuery(deck: DeckId, query: string) {
@@ -88,28 +117,76 @@ export default function StudioPage() {
     }
   }
 
-  // Smooth transition: start the incoming deck, slide the crossfader, then stop the old deck
-  function mixInto(to: DeckId, seconds: number) {
-    const other: DeckId = to === "A" ? "B" : "A";
-    setMixer((m) => patchDeck(m, to, { playing: true }));
+  // Makes brand new beats in the browser, saves them to the Library and loads them on empty decks
+  async function generateTracks(a: Record<string, unknown>) {
+    const genre = isGenre(a.genre) ? a.genre : "house";
+    const mood = isMood(a.mood) ? a.mood : undefined;
+    const count = Math.round(clamp(Number(a.count) || 1, 1, 10));
+    const made: File[] = [];
+    let lastTitle = "";
 
-    const target = to === "A" ? 0 : 100;
-    const steps = Math.max(1, Math.round(seconds * 20));
-    let n = 0;
-    let from: number | null = null;
+    for (let i = 0; i < count; i++) {
+      setNotice(
+        count > 1
+          ? `Creating beat ${i + 1} of ${count}... (this takes a few seconds each)`
+          : `Creating a ${mood ? mood + " " : ""}${genre} beat... (this takes a few seconds)`
+      );
+      await pause(30);
 
-    const timer = setInterval(() => {
-      n++;
-      setMixer((m) => {
-        if (from === null) from = m.crossfader;
-        const v = from + (target - from) * (n / steps);
-        return { ...m, crossfader: clamp(v, 0, 100) };
-      });
-      if (n >= steps) {
-        clearInterval(timer);
-        setMixer((m) => patchDeck(m, other, { playing: false }));
+      try {
+        const result = await generateBeat({
+          genre,
+          mood,
+          bpm: Number(a.bpm) || undefined,
+          bars: Number(a.bars) || undefined,
+          key: typeof a.key === "string" ? a.key : undefined,
+          energy: Number(a.energy) || undefined,
+          melody: a.melody === false ? false : undefined,
+        });
+
+        const file = new File([result.blob], `${result.title}.wav`, { type: "audio/wav" });
+        const form = new FormData();
+        form.append("file", file);
+        form.append("title", result.title);
+        form.append("source", "ai_generated");
+        form.append("genre", result.genre);
+        form.append("musicalKey", result.key);
+        form.append("bpm", String(result.bpm));
+        form.append("duration", String(result.duration));
+
+        const res = await fetch("/api/tracks", { method: "POST", body: form });
+        const data = await res.json().catch(() => ({ ok: false, error: "Bad response" }));
+        if (!data.ok) {
+          flash(`Could not save the beat: ${data.error}`);
+          break;
+        }
+
+        made.push(file);
+        lastTitle = result.title;
+      } catch (e) {
+        flash(`Beat generation failed: ${String(e)}`);
+        break;
       }
-    }, 50);
+    }
+
+    if (made.length === 0) return;
+
+    setLibraryVersion((v) => v + 1);
+
+    // Put the first new beats on any empty decks
+    const cur = infoRef.current;
+    const empties = (["A", "B"] as DeckId[]).filter((d) => cur[d].duration === 0);
+    const loaded: string[] = [];
+    for (let k = 0; k < Math.min(empties.length, made.length); k++) {
+      await loadFile(empties[k], made[k]);
+      loaded.push(empties[k]);
+    }
+
+    flash(
+      made.length === 1
+        ? `"${lastTitle}" added to your Library${loaded.length ? ` and loaded on Deck ${loaded[0]}` : ""}.`
+        : `${made.length} beats added to your Library${loaded.length ? ` (loaded on Deck ${loaded.join(" and ")})` : ""}.`
+    );
   }
 
   // Commands from the chat (quick commands or the AI)
@@ -123,8 +200,11 @@ export default function StudioPage() {
       if (a.type === "load") {
         const query = String(a.query ?? "").trim();
         if (query) void loadByQuery(deckOf(a.deck), query);
+      } else if (a.type === "generate") {
+        void generateTracks(a);
       } else if (a.type === "mix") {
-        mixInto(deckOf(a.to), clamp(Number(a.seconds) || 8, 1, 60));
+        const style: TransitionId = isTransition(a.style) ? a.style : "crossfade";
+        void startTransition(style, deckOf(a.to), clamp(Number(a.seconds) || 8, 1, 60));
       } else if (a.type === "sync") {
         flash(dj.sync(deckOf(a.deck)));
       } else if (a.type === "cue_set") {
@@ -211,8 +291,15 @@ export default function StudioPage() {
               {notice}
             </p>
           )}
-          <Mixer state={mixer} setState={setMixer} info={info} peaks={peaks} actions={actions} />
-          <Library onLoadToDeck={loadFile} />
+          <Mixer
+            state={mixer}
+            setState={setMixer}
+            info={info}
+            peaks={peaks}
+            actions={actions}
+            onTransition={startTransition}
+          />
+          <Library key={libraryVersion} onLoadToDeck={loadFile} />
           <Playlists onLoadToDeck={loadFile} />
         </section>
         <aside className={"min-h-0 shrink-0 " + chatOrder + " " + chatSize}>

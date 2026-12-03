@@ -14,6 +14,7 @@ const columns = {
   title: tracks.title,
   artist: tracks.artist,
   source: tracks.source,
+  genre: tracks.genre,
   durationSec: tracks.durationSec,
   bpm: tracks.bpm,
   musicalKey: tracks.musicalKey,
@@ -61,6 +62,12 @@ export async function POST(req: Request) {
       const n = Number(v);
       return Number.isFinite(n) && n > 0 ? n : null;
     };
+    const text = (v: FormDataEntryValue | null, max: number) => {
+      const s = String(v ?? "").trim();
+      return s ? s.slice(0, max) : null;
+    };
+
+    const source = form.get("source") === "ai_generated" ? "ai_generated" : "uploaded";
 
     const id = crypto.randomUUID();
     const key = `${userId}/${id}${ext}`;
@@ -74,10 +81,12 @@ export async function POST(req: Request) {
         id,
         userId,
         title,
-        source: "uploaded",
+        source,
         fileUrl: key,
         durationSec: num(form.get("duration")),
         bpm: num(form.get("bpm")),
+        genre: text(form.get("genre"), 50),
+        musicalKey: text(form.get("musicalKey"), 30),
       })
       .returning(columns);
 
