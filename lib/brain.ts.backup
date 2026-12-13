@@ -1,0 +1,359 @@
+
+import { GoogleGenAI } from "@google/genai";
+import { getSetting } from "@/lib/settings";
+
+export type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type BrainResult = {
+  reply: string;
+  actions: unknown[];
+};
+
+export type LibraryTrack = {
+  title: string;
+  bpm: number | null;
+};
+
+const GENRES = [
+  "house",
+  "techno",
+  "hiphop",
+  "trap",
+  "dnb",
+  "reggaeton",
+  "baila",
+  "pop",
+  "lofi",
+  "edm",
+] as const;
+
+const MOODS = [
+  "energetic",
+  "dark",
+  "happy",
+  "chill",
+  "aggressive",
+  "dreamy",
+] as const;
+
+function buildSystemPrompt(mixer: unknown, library: LibraryTrack[]) {
+  const libraryText =
+    library.length === 0
+      ? "The library is empty."
+      : library
+          .map(
+            (t) =>
+              `- "${t.title.slice(0, 80)}"${
+                t.bpm ? ` (${Math.round(t.bpm)} BPM)` : ""
+              }`
+          )
+          .join("\n");
+
+  return `You are MixGPT, a Virtual AI DJ Assistant inside the Galaxy Mix AI app (by Galaxy Workers Music).
+You control a two-deck DJ mixer. Keep replies short and friendly.
+
+Ranges: EQ (low, mid, high) is -12 to +12 dB. Volume is 0 to 100. Crossfader is 0 (Deck A) to 100 (Deck B). Tempo is -16 to +16 percent.
+Current mixer state: ${JSON.stringify(mixer)}
+
+Library:
+${libraryText}
+
+Answer with ONLY a JSON object, no other text:
+{"reply": "short message", "actions": [ ...zero or more actions... ]}
+
+Allowed actions:
+{"type":"eq","deck":"A"|"B"|"both","band":"low"|"mid"|"high","delta":number} (or "value" for an exact dB)
+{"type":"volume","deck":"A"|"B"|"both","delta":number} (or "value" 0-100 for an exact level)
+{"type":"crossfader","value":number}
+{"type":"play"|"pause","deck":"A"|"B"|"both"}
+{"type":"reset_eq","deck":"A"|"B"|"both"}
+{"type":"load","deck":"A"|"B","query":"words from a title in the Library"}
+{"type":"mix","to":"A"|"B","seconds":number,"style":"crossfade"|"cut"|"fade"|"bass_swap"|"filter_sweep"|"highpass_sweep"|"echo_out"|"backspin"|"brake"|"loop_roll"}
+{"type":"filter","deck":"A"|"B"|"both","value":number}
+{"type":"echo","deck":"A"|"B"|"both","value":number}
+{"type":"tempo","deck":"A"|"B"|"both","delta":number}
+{"type":"sync","deck":"A"|"B"}
+{"type":"cue_set","deck":"A"|"B"}
+{"type":"cue_go","deck":"A"|"B"}
+{"type":"loop","deck":"A"|"B","beats":1|2|4|8}
+{"type":"loop_off","deck":"A"|"B"}
+{"type":"generate","genre":"house"|"techno"|"hiphop"|"trap"|"dnb"|"reggaeton"|"baila"|"pop"|"lofi"|"edm","mood":"energetic"|"dark"|"happy"|"chill"|"aggressive"|"dreamy","bpm":number,"bars":number,"key":"A minor","energy":number,"count":number,"melody":boolean}
+
+Generation rules:
+- When the user explicitly asks to create, make or generate a beat, track, song or music, you MUST include a generate action.
+- Do not only say that a track was generated. The generate action must be included.
+- Use the closest matching genre and mood.
+- BPM must be between 60 and 200.
+- Bars must be between 8 and 64.
+- Count must be between 1 and 10.
+- Energy must be between 1 and 10.
+- Use optional values only when appropriate.
+- Do not generate music when the user is only asking a question about music.
+
+Rules:
+- Only load tracks that exist in the Library.
+- If nothing matches, say so and use no actions.
+- If the user only chats or asks a question, use "actions": [].
+
+Example:
+"Drop the bass" ->
+{"reply":"Dropping the bass!","actions":[{"type":"eq","deck":"both","band":"low","delta":6}]}
+
+"Generate a house beat" ->
+{"reply":"Creating your house beat!","actions":[{"type":"generate","genre":"house","count":1}]}`;
+}
+
+function parseBrainOutput(text: string): BrainResult {
+  try {
+    const cleaned = text.replace(/```json|```/gi, "").trim();
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+
+    if (start !== -1 && end > start) {
+      const obj = JSON.parse(cleaned.slice(start, end + 1));
+
+      return {
+        reply: typeof obj.reply === "string" ? obj.reply : "Done!",
+        actions: Array.isArray(obj.actions) ? obj.actions : [],
+      };
+    }
+  } catch {
+    // Use fallback response.
+  }
+
+  return {
+    reply: text.trim() || "Sorry, I could not understand that.",
+    actions: [],
+  };
+}
+
+function isGenerationRequest(message: string) {
+  const text = message.toLowerCase();
+
+  return (
+    /\b(generate|create|make|produce)\b.{0,100}\b(track|beat|song|music)\b/.test(
+      text
+    ) ||
+    /\b(track|beat|song|music)\b.{0,60}\b(generate|create|make|produce)\b/.test(
+      text
+    )
+  );
+}
+
+function createGenerationAction(message: string) {
+  const text = message.toLowerCase();
+
+  const genre = GENRES.find((item) => {
+    if (item === "hiphop") {
+      return text.includes("hip hop") || text.includes("hiphop");
+    }
+    if (item === "dnb") {
+      return text.includes("dnb") || text.includes("drum and bass");
+    }
+    return text.includes(item);
+  }) || "house";
+
+  const mood = MOODS.find((item) => text.includes(item));
+
+  const bpmMatch = text.match(/\b(\d{2,3})\s*bpm\b/i);
+  const countMatch = text.match(/\b(\d{1,2})\s*(tracks?|beats?|songs?)\b/i);
+  const barsMatch = text.match(/\b(\d{1,2})\s*bars?\b/i);
+
+  const bpm = bpmMatch
+    ? Math.min(200, Math.max(60, Number(bpmMatch[1])))
+    : undefined;
+
+  const count = countMatch
+    ? Math.min(10, Math.max(1, Number(countMatch[1])))
+    : 1;
+
+  const bars = barsMatch
+    ? Math.min(64, Math.max(8, Number(barsMatch[1])))
+    : 8;
+
+  return {
+    type: "generate",
+    genre,
+    ...(mood ? { mood } : {}),
+    ...(bpm ? { bpm } : {}),
+    bars,
+    count,
+  };
+}
+
+function ensureGenerationAction(
+  result: BrainResult,
+  messages: ChatMessage[]
+): BrainResult {
+  const latestUserMessage = [...messages]
+    .reverse()
+    .find((message) => message.role === "user");
+
+  if (!latestUserMessage) return result;
+
+  if (!isGenerationRequest(latestUserMessage.content)) {
+    return result;
+  }
+
+  const alreadyHasGenerate = result.actions.some(
+    (action) =>
+      typeof action === "object" &&
+      action !== null &&
+      (action as Record<string, unknown>).type === "generate"
+  );
+
+  if (alreadyHasGenerate) return result;
+
+  return {
+    ...result,
+    actions: [
+      ...result.actions,
+      createGenerationAction(latestUserMessage.content),
+    ],
+  };
+}
+
+async function askLmStudio(
+  messages: ChatMessage[],
+  system: string
+): Promise<string> {
+  const base =
+    (await getSetting("LMSTUDIO_URL")) ||
+    "http://127.0.0.1:1234/v1";
+
+  let model = await getSetting("LMSTUDIO_MODEL");
+
+  if (!model) {
+    const response = await fetch(`${base}/models`, {
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (!response.ok) {
+      throw new Error(`LM Studio models error: ${response.status}`);
+    }
+
+    const data = await response.json();
+    model = data?.data?.[0]?.id;
+
+    if (!model) {
+      throw new Error("LM Studio: no model is loaded");
+    }
+  }
+
+  const response = await fetch(`${base}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    signal: AbortSignal.timeout(45000),
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: system },
+        ...messages,
+      ],
+      temperature: 0.2,
+      max_tokens: 300,
+      stream: false,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`LM Studio error: ${response.status}`);
+  }
+
+  const data = await response.json();
+
+  return (data.choices?.[0]?.message?.content ?? "") as string;
+}
+
+async function askGemini(
+  messages: ChatMessage[],
+  system: string
+): Promise<string> {
+  const apiKey = await getSetting("GEMINI_API_KEY");
+
+  if (!apiKey) {
+    throw new Error("Gemini API key is not configured");
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+
+  const response = await ai.models.generateContent({
+    model:
+      (await getSetting("GEMINI_MODEL")) ||
+      "gemini-3.5-flash-lite",
+    contents: messages.map((message) => ({
+      role: message.role === "assistant" ? "model" : "user",
+      parts: [{ text: message.content }],
+    })),
+    config: {
+      systemInstruction: system,
+      responseMimeType: "application/json",
+      maxOutputTokens: 300,
+    },
+  });
+
+  return response.text ?? "";
+}
+
+// Primary AI + automatic local/cloud fallback.
+// No repeated retries, so failed requests do not wait through retry delays.
+async function askWithFallback(
+  messages: ChatMessage[],
+  system: string
+): Promise<string> {
+  const configuredProvider = (
+    (await getSetting("BRAIN_PROVIDER")) || "gemini"
+  )
+    .trim()
+    .toLowerCase();
+
+  const primaryIsLocal = configuredProvider === "lmstudio";
+
+  const primary = primaryIsLocal ? askLmStudio : askGemini;
+  const fallback = primaryIsLocal ? askGemini : askLmStudio;
+
+  try {
+    return await primary(messages, system);
+  } catch (primaryError) {
+    console.warn(
+      `Primary AI provider failed. Trying fallback provider.`,
+      primaryError instanceof Error
+        ? primaryError.message
+        : "Unknown error"
+    );
+
+    try {
+      return await fallback(messages, system);
+    } catch (fallbackError) {
+      console.error(
+        "Both AI providers failed.",
+        fallbackError instanceof Error
+          ? fallbackError.message
+          : "Unknown error"
+      );
+
+      throw new Error(
+        "MixGPT is temporarily unavailable. Please check the AI provider settings."
+      );
+    }
+  }
+}
+
+export async function askBrain(
+  messages: ChatMessage[],
+  mixer: unknown,
+  library: LibraryTrack[] = []
+): Promise<BrainResult> {
+  const system = buildSystemPrompt(mixer, library);
+  const recent = messages.slice(-4);
+
+  const text = await askWithFallback(recent, system);
+  const result = parseBrainOutput(text);
+
+  return ensureGenerationAction(result, messages);
+}

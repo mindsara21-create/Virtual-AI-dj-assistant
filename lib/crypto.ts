@@ -8,7 +8,6 @@ function getKey(): Buffer {
   return Buffer.from(hex, "hex");
 }
 
-// AES-256-GCM: the saved text looks like  iv.tag.data  (all base64)
 export function encrypt(plain: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", getKey(), iv);
