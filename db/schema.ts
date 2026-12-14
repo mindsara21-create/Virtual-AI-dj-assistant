@@ -1,3 +1,4 @@
+
 import {
   pgTable,
   text,
@@ -9,7 +10,7 @@ import {
   primaryKey,
 } from "drizzle-orm/pg-core";
 
-// ---------- Auth tables (Better Auth ??? ??) ----------
+// ---------- Auth tables (Better Auth) ----------
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -72,7 +73,7 @@ export const tracks = pgTable("tracks", {
     .references(() => user.id, { onDelete: "cascade" }),
   title: text("title").notNull(),
   artist: text("artist"),
-  source: text("source").notNull().default("uploaded"), // "uploaded" ?? "ai_generated"
+  source: text("source").notNull().default("uploaded"),
   fileUrl: text("file_url"),
   durationSec: real("duration_sec"),
   bpm: real("bpm"),
@@ -80,6 +81,7 @@ export const tracks = pgTable("tracks", {
   genre: text("genre"),
   mood: text("mood"),
   energy: integer("energy"),
+  analysisData: jsonb("analysis_data"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -117,16 +119,16 @@ export const mixes = pgTable("mixes", {
     .notNull()
     .references(() => user.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
-  settings: jsonb("settings"), // crossfader, EQ, FX ??? settings
+  settings: jsonb("settings"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-// ---------- Admin settings (API keys and options, stored encrypted) ----------
+// ---------- Admin settings ----------
 
 export const appSettings = pgTable("app_settings", {
   name: text("name").primaryKey(),
-  value: text("value").notNull(), // encrypted
+  value: text("value").notNull(),
   isSecret: boolean("is_secret").notNull().default(true),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
   updatedBy: text("updated_by"),

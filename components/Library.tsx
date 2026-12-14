@@ -1,4 +1,5 @@
 
+
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -24,6 +25,7 @@ type LibraryProps = {
 
 function formatTime(sec: number | null) {
   if (!sec) return "--:--";
+
   return (
     Math.floor(sec / 60) +
     ":" +
@@ -39,6 +41,7 @@ export default function Library({
   const [tracks, setTracks] = useState<Track[]>([]);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+
   const fileRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -80,23 +83,37 @@ export default function Library({
 
       let duration = 0;
       let bpm: number | null = null;
+      let musicalKey: string | null = null;
+      let analysisData: string | null = null;
 
       try {
-        const a = await analyzeFile(f);
-        duration = a.duration;
-        bpm = a.bpm;
-      } catch {
-        // Upload continues even if analysis fails.
+        const analysis = await analyzeFile(f);
+
+        duration = analysis.duration;
+        bpm = analysis.bpm;
+        musicalKey = analysis.key;
+        analysisData = JSON.stringify(analysis.analysisData);
+      } catch (error) {
+        console.error("Audio analysis failed:", error);
       }
 
       setStatus(`Uploading ${label}`);
 
       const form = new FormData();
+
       form.append("file", f);
       form.append("duration", String(duration));
 
-      if (bpm) {
+      if (bpm !== null) {
         form.append("bpm", String(bpm));
+      }
+
+      if (musicalKey) {
+        form.append("musicalKey", musicalKey);
+      }
+
+      if (analysisData) {
+        form.append("analysisData", analysisData);
       }
 
       const res = await fetch("/api/tracks", {
@@ -118,43 +135,54 @@ export default function Library({
 
     setStatus(`Done: ${list.length} track(s) added.`);
     setBusy(false);
+
     await refresh();
   }
 
   async function loadToDeck(t: Track, deck: DeckId) {
     setStatus(`Loading ${t.title}...`);
 
-    const res = await fetch(
-      `/api/tracks/file?id=${encodeURIComponent(t.id)}`
-    );
+    try {
+      const res = await fetch(
+        `/api/tracks/file?id=${encodeURIComponent(t.id)}`
+      );
 
-    if (!res.ok) {
+      if (!res.ok) {
+        setStatus("Could not load the file.");
+        return;
+      }
+
+      const blob = await res.blob();
+
+      onLoadToDeck(
+        deck,
+        new File([blob], t.title, {
+          type: blob.type || "audio/mpeg",
+        })
+      );
+
+      setStatus("");
+    } catch {
       setStatus("Could not load the file.");
-      return;
     }
-
-    const blob = await res.blob();
-
-    onLoadToDeck(
-      deck,
-      new File([blob], t.title, { type: blob.type })
-    );
-
-    setStatus("");
   }
 
   async function remove(t: Track) {
     if (!confirm(`Delete "${t.title}"?`)) return;
 
-    const res = await fetch(
-      `/api/tracks?id=${encodeURIComponent(t.id)}`,
-      { method: "DELETE" }
-    );
+    try {
+      const res = await fetch(
+        `/api/tracks?id=${encodeURIComponent(t.id)}`,
+        { method: "DELETE" }
+      );
 
-    if (res.ok) {
-      await refresh();
-      setStatus("Track deleted.");
-    } else {
+      if (res.ok) {
+        await refresh();
+        setStatus("Track deleted.");
+      } else {
+        setStatus("Delete failed.");
+      }
+    } catch {
       setStatus("Delete failed.");
     }
   }
@@ -167,7 +195,7 @@ export default function Library({
         e.preventDefault();
 
         if (!busy) {
-          uploadFiles(e.dataTransfer.files);
+          void uploadFiles(e.dataTransfer.files);
         }
       }}
     >
@@ -188,7 +216,7 @@ export default function Library({
           className="flex items-center gap-2 rounded-lg bg-purple-600 px-3 py-1.5 text-xs font-semibold hover:bg-purple-700 disabled:opacity-50"
         >
           <Upload size={14} />
-          Add tracks
+          {busy ? "Uploading..." : "Add tracks"}
         </button>
 
         <input
@@ -199,7 +227,7 @@ export default function Library({
           className="hidden"
           onChange={(e) => {
             if (e.target.files) {
-              uploadFiles(e.target.files);
+              void uploadFiles(e.target.files);
             }
 
             e.target.value = "";
@@ -267,7 +295,7 @@ export default function Library({
             </div>
 
             <button
-              onClick={() => loadToDeck(t, "A")}
+              onClick={() => void loadToDeck(t, "A")}
               className="rounded bg-white/10 px-2 py-1 text-xs hover:bg-purple-600"
               title="Load to Deck A"
             >
@@ -275,7 +303,7 @@ export default function Library({
             </button>
 
             <button
-              onClick={() => loadToDeck(t, "B")}
+              onClick={() => void loadToDeck(t, "B")}
               className="rounded bg-white/10 px-2 py-1 text-xs hover:bg-purple-600"
               title="Load to Deck B"
             >
@@ -292,10 +320,10 @@ export default function Library({
             </a>
 
             <button
-              onClick={() => remove(t)}
+              onClick={() => void remove(t)}
               className="rounded p-1 text-gray-500 hover:text-red-400"
               title="Delete"
-              aria-label="Delete track"
+              aria-label={`Delete ${t.title}`}
             >
               <Trash2 size={14} />
             </button>

@@ -1,4 +1,4 @@
-﻿import { getSetting } from "@/lib/settings";
+import { getSetting } from "@/lib/settings";
 
 export type ChatMessage = {
   role: "user" | "assistant";
@@ -92,9 +92,12 @@ Allowed actions:
 {"type":"cue_go","deck":"A"|"B"}
 {"type":"loop","deck":"A"|"B","beats":1|2|4|8}
 {"type":"loop_off","deck":"A"|"B"}
+{"type":"dj_show","style":"auto"|"tamil_live"|"sinhala_party"|"edm_festival"|"hiphop"|"deep_house"|"smooth_lounge","transitionSeconds":number}
+{"type":"dj_stop"}
 {"type":"generate","genre":"house"|"techno"|"hiphop"|"trap"|"dnb"|"reggaeton"|"baila"|"pop"|"lofi"|"edm","mood":"energetic"|"dark"|"happy"|"chill"|"aggressive"|"dreamy","bpm":number,"bars":number,"key":"A minor","energy":number,"count":number,"melody":boolean}
 
-Generation rules:
+Generation Rules:
+- Only load tracks that exist in the Library.
 - When the user explicitly asks to create, make or generate a beat, track, song or music, include a generate action.
 - Do not only say that a track was generated. Include the generate action.
 - Use the closest matching genre and mood.
@@ -104,6 +107,12 @@ Generation rules:
 - Energy must be between 1 and 10.
 - Use optional values only when appropriate.
 - Do not generate music when the user is only asking a question about music.
+
+DJ Show Rules:
+- When the user asks for an automatic live DJ show, continuous DJ set, or to mix uploaded songs automatically, include a dj_show action.
+- Choose the closest requested style; otherwise use auto.
+- Use transitionSeconds between 5 and 15.
+- When the user asks to stop the automatic DJ show, include a dj_stop action.
 
 Rules:
 - Only load tracks that exist in the Library.
@@ -304,7 +313,7 @@ async function askOpenAICompatible(
         ...messages,
       ],
       temperature: 0.2,
-      max_tokens: 500,
+      max_tokens: 2000,
       stream: false,
     }),
   });
@@ -324,7 +333,16 @@ async function askOpenAICompatible(
       .join("");
   }
 
-  throw new Error(`${provider.name} returned an empty response.`);
+  const diagnostic = {
+    topLevelKeys: Object.keys(data ?? {}),
+    resultKeys: Object.keys(data?.result ?? {}),
+    choicesCount: Array.isArray(data?.choices) ? data.choices.length : null,
+    firstChoiceKeys: Object.keys(data?.choices?.[0] ?? {}),
+    messageKeys: Object.keys(data?.choices?.[0]?.message ?? {}),
+    contentType: typeof content,
+    finishReason: data?.choices?.[0]?.finish_reason,
+  };
+  throw new Error(`${provider.name} returned an empty response. Structure: ${JSON.stringify(diagnostic)}`);
 }
 
 async function askAnthropic(
@@ -481,7 +499,7 @@ async function askLegacyLmStudio(
       model,
       messages: [{ role: "system", content: system }, ...messages],
       temperature: 0.2,
-      max_tokens: 500,
+      max_tokens: 2000,
       stream: false,
     }),
   });
@@ -621,3 +639,122 @@ export async function askBrain(
   return ensureGenerationAction(result, messages);
 }
 
+
+
+
+
+// AI DJ Director will be added here.
+
+export type DJDirectorTrack = {
+  id: string;
+  title: string;
+  bpm: number | null;
+  genre: string | null;
+  musicalKey: string | null;
+  durationSec: number | null;
+};
+
+export type DJDirectorDecision = {
+  trackId: string;
+  transitionStyle:
+    | "crossfade"
+    | "bass_swap"
+    | "filter_sweep"
+    | "echo_out"
+    | "fade";
+  transitionSeconds: number;
+  reason: string;
+};
+
+export async function askDJDirector(
+  currentTrack: DJDirectorTrack,
+  candidates: DJDirectorTrack[],
+  style: string
+): Promise<DJDirectorDecision> {
+  if (candidates.length === 0) {
+    throw new Error("No candidate tracks available.");
+  }
+
+  const allowedStyles = [
+    "crossfade",
+    "bass_swap",
+    "filter_sweep",
+    "echo_out",
+    "fade",
+  ] as const;
+
+  const system = `
+You are the AI DJ Director for Galaxy Mix AI.
+
+Choose the best next track from the supplied candidates.
+Consider musical style, BPM compatibility, musical key,
+energy and smooth DJ flow.
+
+You MUST choose a track ID exactly as supplied.
+Never invent a track ID.
+Never choose the current track.
+Choose only one candidate.
+
+Return JSON only:
+{
+  "trackId": "candidate-id",
+  "transitionStyle": "crossfade",
+  "transitionSeconds": 8,
+  "reason": "Short explanation"
+}
+
+Allowed transition styles:
+crossfade, bass_swap, filter_sweep, echo_out, fade.
+
+Transition seconds must be between 5 and 15.
+Requested DJ style: ${style}
+`;
+
+  const userMessage: ChatMessage = {
+    role: "user",
+    content: JSON.stringify({
+      currentTrack,
+      candidates,
+    }),
+  };
+
+  const response = await askWithFallback(
+    [userMessage],
+    system
+  );
+
+  const cleaned = response
+    .replace(/```json/gi, "")
+    .replace(/```/g, "")
+    .trim();
+
+  const parsed = JSON.parse(cleaned);
+
+  const selected = candidates.find(
+    (track) => track.id === parsed.trackId
+  );
+
+  if (!selected) {
+    throw new Error("AI selected an invalid track ID.");
+  }
+
+  const transitionStyle = allowedStyles.includes(
+    parsed.transitionStyle
+  )
+    ? parsed.transitionStyle
+    : "crossfade";
+
+  const seconds = Number(parsed.transitionSeconds);
+
+  return {
+    trackId: selected.id,
+    transitionStyle,
+    transitionSeconds: Number.isFinite(seconds)
+      ? Math.max(5, Math.min(15, seconds))
+      : 8,
+    reason:
+      typeof parsed.reason === "string"
+        ? parsed.reason.slice(0, 200)
+        : "Selected for musical compatibility.",
+  };
+}

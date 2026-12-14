@@ -12,6 +12,7 @@ import {
   type MixerState,
 } from "@/lib/mixer";
 import { useDjEngine } from "@/lib/useDjEngine";
+import { useAutoDJ } from "@/lib/useAutoDJ";
 import { generateBeat, isGenre, isMood } from "@/lib/beat-generator";
 import {
   isTransition,
@@ -124,8 +125,19 @@ export default function StudioPage() {
     to: DeckId,
     seconds: number
   ) {
-    flash(await runTransition(host, style, to, seconds));
+    const result = await runTransition(host, style, to, seconds);
+    flash(result);
+    return result;
   }
+
+  const autoDJ = useAutoDJ({
+    info,
+    mixer,
+    loadFile,
+    setMixer,
+    resumeAudio: dj.resumeAudio,
+    startTransition,
+  });
 
   // Download a newly generated track after it has been saved
   function downloadGeneratedTrack(trackId: string) {
@@ -310,7 +322,11 @@ export default function StudioPage() {
 
       const a = raw as Record<string, unknown>;
 
-      if (a.type === "load") {
+      if (a.type === "dj_show") {
+        void autoDJ.start(a.style, a.transitionSeconds);
+      } else if (a.type === "dj_stop") {
+        autoDJ.stop();
+      } else if (a.type === "load") {
         const query = String(a.query ?? "").trim();
 
         if (query) {
@@ -469,6 +485,33 @@ export default function StudioPage() {
               {notice}
             </p>
           )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-purple-500/30 bg-purple-500/10 p-3">
+            <div>
+              <p className="text-sm font-semibold text-white">Auto DJ Show</p>
+              <p className="text-xs text-gray-400">
+                {autoDJ.running
+                  ? `Playing: ${autoDJ.currentTrack} (${autoDJ.playedCount}/${autoDJ.trackCount})`
+                  : "Automatically mix tracks from your Library."}
+              </p>
+            </div>
+
+            {autoDJ.running ? (
+              <button
+                onClick={autoDJ.stop}
+                className="rounded-lg bg-red-500 px-4 py-2 text-sm font-semibold text-white hover:bg-red-400"
+              >
+                Stop Auto DJ
+              </button>
+            ) : (
+              <button
+                onClick={() => void autoDJ.start("auto", 8)}
+                className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-semibold text-white hover:bg-purple-500"
+              >
+                Start Auto DJ
+              </button>
+            )}
+          </div>
 
           <Mixer
             state={mixer}

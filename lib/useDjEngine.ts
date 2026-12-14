@@ -83,8 +83,10 @@ export function useDjEngine(state: MixerState, setState: Dispatch<SetStateAction
         setState((prev) => patchDeck(prev, id, { title: file.name, playing: false }));
         setPeaks((prev) => ({ ...prev, [id]: engine.decks[id].peaks }));
         setInfo((prev) => ({ ...prev, [id]: snapshot(engine, id) }));
+        return true;
       } catch {
         alert("Could not read this file. Please try an mp3, wav or ogg file.");
+        return false;
       }
     },
     [getEngine, setState]
@@ -158,6 +160,7 @@ export function useDjEngine(state: MixerState, setState: Dispatch<SetStateAction
   return {
     info,
     peaks,
+    resumeAudio: () => { getEngine(); },
     loadFile,
     seekBy,
     seekTo,

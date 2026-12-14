@@ -6,7 +6,12 @@ import { and, desc, eq } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/db";
 import { tracks } from "@/db/schema";
-import { readStoredFile, saveFile, removeFile } from "@/lib/storage";
+import {
+  readStoredFile,
+  saveFile,
+  removeFile,
+} from "@/lib/storage";
+import type { TrackAnalysisData } from "@/lib/analyze";
 
 const TYPES: Record<string, string> = {
   ".mp3": "audio/mpeg",
@@ -19,6 +24,7 @@ const TYPES: Record<string, string> = {
 };
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
+const MAX_ANALYSIS_SIZE = 200 * 1024;
 
 async function getSession() {
   return auth.api.getSession({
@@ -31,6 +37,86 @@ function numberOrNull(value: FormDataEntryValue | null) {
 
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+function parseAnalysisData(
+  value: FormDataEntryValue | null
+): TrackAnalysisData | null {
+  if (typeof value !== "string" || !value.trim()) {
+    return null;
+  }
+
+  if (Buffer.byteLength(value, "utf8") > MAX_ANALYSIS_SIZE) {
+    throw new Error("Analysis data is too large.");
+  }
+
+  const data = JSON.parse(value);
+
+  if (
+    !data ||
+    typeof data !== "object" ||
+    data.version !== 1 ||
+    !Number.isFinite(data.sampleIntervalSec) ||
+    data.sampleIntervalSec <= 0 ||
+    !Number.isFinite(data.averageEnergy) ||
+    data.averageEnergy < 0 ||
+    data.averageEnergy > 100 ||
+    !Array.isArray(data.energyPoints) ||
+    !Array.isArray(data.sections) ||
+    !Array.isArray(data.cuePoints) ||
+    data.energyPoints.length > 5000 ||
+    data.sections.length > 100 ||
+    data.cuePoints.length > 60
+  ) {
+    throw new Error("Invalid analysis data.");
+  }
+
+  for (const point of data.energyPoints) {
+    if (
+      !point ||
+      !Number.isFinite(point.time) ||
+      point.time < 0 ||
+      !Number.isFinite(point.energy) ||
+      point.energy < 0 ||
+      point.energy > 100
+    ) {
+      throw new Error("Invalid energy point.");
+    }
+  }
+
+  const allowedTypes = [
+    "intro_candidate",
+    "build_candidate",
+    "drop_candidate",
+    "breakdown_candidate",
+    "outro_candidate",
+    "transition_candidate",
+  ];
+
+  for (const section of data.sections) {
+    if (
+      !section ||
+      !allowedTypes.includes(section.type) ||
+      !Number.isFinite(section.start) ||
+      !Number.isFinite(section.end) ||
+      section.start < 0 ||
+      section.end <= section.start ||
+      !Number.isFinite(section.confidence) ||
+      section.confidence < 0 ||
+      section.confidence > 1 ||
+      typeof section.reason !== "string"
+    ) {
+      throw new Error("Invalid music section.");
+    }
+  }
+
+  for (const cue of data.cuePoints) {
+    if (!Number.isFinite(cue) || cue < 0) {
+      throw new Error("Invalid cue point.");
+    }
+  }
+
+  return data as TrackAnalysisData;
 }
 
 // GET: List tracks or play/download one track
@@ -49,7 +135,6 @@ export async function GET(req: Request) {
     const id = url.searchParams.get("id");
     const shouldDownload = url.searchParams.get("download") === "1";
 
-    // Return all tracks for the Library
     if (!id) {
       const userTracks = await db
         .select({
@@ -61,6 +146,7 @@ export async function GET(req: Request) {
           bpm: tracks.bpm,
           musicalKey: tracks.musicalKey,
           genre: tracks.genre,
+          analysisData: tracks.analysisData,
           createdAt: tracks.createdAt,
         })
         .from(tracks)
@@ -73,7 +159,6 @@ export async function GET(req: Request) {
       });
     }
 
-    // Preserve existing single-track playback/download
     const [row] = await db
       .select({
         fileUrl: tracks.fileUrl,
@@ -181,6 +266,10 @@ export async function POST(req: Request) {
     const source =
       sourceValue === "ai_generated" ? "ai_generated" : "uploaded";
 
+    const analysisData = parseAnalysisData(
+      form.get("analysisData")
+    );
+
     const id = crypto.randomUUID();
     const key = `tracks/${id}${extension}`;
 
@@ -203,6 +292,7 @@ export async function POST(req: Request) {
           String(form.get("musicalKey") || "").slice(0, 30) || null,
         genre:
           String(form.get("genre") || "").slice(0, 80) || null,
+        analysisData,
       })
       .returning({
         id: tracks.id,
@@ -224,7 +314,13 @@ export async function POST(req: Request) {
     console.error("Track save failed:", error);
 
     return NextResponse.json(
-      { ok: false, error: "Could not save track. Check server logs." },
+      {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Could not save track.",
+      },
       { status: 500 }
     );
   }
