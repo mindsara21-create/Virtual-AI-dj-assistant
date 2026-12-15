@@ -1,3 +1,4 @@
+
 import { getSetting } from "@/lib/settings";
 import type { TrackAnalysisData } from "@/lib/analyze";
 import type { LiveAudioMetrics } from "@/lib/audio-engine";
@@ -44,16 +45,31 @@ type ProviderConfig = {
 };
 
 const GENRES = [
-  "house", "techno", "hiphop", "trap", "dnb",
-  "reggaeton", "baila", "pop", "lofi", "edm",
+  "house",
+  "techno",
+  "hiphop",
+  "trap",
+  "dnb",
+  "reggaeton",
+  "baila",
+  "pop",
+  "lofi",
+  "edm",
 ] as const;
 
 const MOODS = [
-  "energetic", "dark", "happy", "chill",
-  "aggressive", "dreamy",
+  "energetic",
+  "dark",
+  "happy",
+  "chill",
+  "aggressive",
+  "dreamy",
 ] as const;
 
-function buildSystemPrompt(mixer: unknown, library: LibraryTrack[]) {
+function buildSystemPrompt(
+  mixer: unknown,
+  library: LibraryTrack[]
+) {
   const libraryText =
     library.length === 0
       ? "The library is empty."
@@ -67,25 +83,33 @@ function buildSystemPrompt(mixer: unknown, library: LibraryTrack[]) {
           .join("\n");
 
   return `You are MixGPT, a Virtual AI DJ Assistant inside the Galaxy Mix AI app (by Galaxy Workers Music).
-You control a two-deck DJ mixer. Keep replies short and friendly.
 
-Ranges: EQ (low, mid, high) is -12 to +12 dB. Volume is 0 to 100. Crossfader is 0 (Deck A) to 100 (Deck B). Tempo is -16 to +16 percent.
-Current mixer state: ${JSON.stringify(mixer)}
+You control a two-deck DJ mixer and music generation system.
+
+Keep replies short, clear and friendly.
+
+Understand English, Sinhala and Romanized Sinhala.
+
+Current mixer state:
+${JSON.stringify(mixer)}
 
 Library:
 ${libraryText}
 
-Answer with ONLY a JSON object, no other text:
-{"reply": "short message", "actions": [ ...zero or more actions... ]}
+Answer with ONLY a JSON object:
+{"reply":"short message","actions":[]}
 
-Allowed actions:
-{"type":"eq","deck":"A"|"B"|"both","band":"low"|"mid"|"high","delta":number} (or "value" for an exact dB)
-{"type":"volume","deck":"A"|"B"|"both","delta":number} (or "value" 0-100 for an exact level)
+ALLOWED ACTIONS:
+
+{"type":"eq","deck":"A"|"B"|"both","band":"low"|"mid"|"high","delta":number}
+{"type":"volume","deck":"A"|"B"|"both","delta":number}
 {"type":"crossfader","value":number}
 {"type":"play"|"pause","deck":"A"|"B"|"both"}
 {"type":"reset_eq","deck":"A"|"B"|"both"}
-{"type":"load","deck":"A"|"B","query":"words from a title in the Library"}
+{"type":"load","deck":"A"|"B","query":"words from a Library title"}
+
 {"type":"mix","to":"A"|"B","seconds":number,"style":"crossfade"|"cut"|"fade"|"bass_swap"|"filter_sweep"|"highpass_sweep"|"echo_out"|"backspin"|"brake"|"loop_roll"}
+
 {"type":"filter","deck":"A"|"B"|"both","value":number}
 {"type":"echo","deck":"A"|"B"|"both","value":number}
 {"type":"tempo","deck":"A"|"B"|"both","delta":number}
@@ -94,53 +118,79 @@ Allowed actions:
 {"type":"cue_go","deck":"A"|"B"}
 {"type":"loop","deck":"A"|"B","beats":1|2|4|8}
 {"type":"loop_off","deck":"A"|"B"}
+
 {"type":"dj_show","style":"auto"|"tamil_live"|"sinhala_party"|"edm_festival"|"hiphop"|"deep_house"|"smooth_lounge","transitionSeconds":number}
 {"type":"dj_stop"}
+
 {"type":"generate","genre":"house"|"techno"|"hiphop"|"trap"|"dnb"|"reggaeton"|"baila"|"pop"|"lofi"|"edm","mood":"energetic"|"dark"|"happy"|"chill"|"aggressive"|"dreamy","bpm":number,"bars":number,"key":"A minor","energy":number,"count":number,"melody":boolean}
 
-Generation Rules:
-- Only load tracks that exist in the Library.
-- When the user explicitly asks to create, make or generate a beat, track, song or music, include a generate action.
-- Do not only say that a track was generated. Include the generate action.
-- Use the closest matching genre and mood.
+GENERATION RULES:
+
+- Understand English, Sinhala and Romanized Sinhala music-generation requests.
+- "Make a beat", "create a track", "generate music" are generation requests.
+- "Beat ekak hadanna", "track ekak hadala denna", "sindu beat ekak hadanna" are generation requests.
+- Sinhala phrases such as "බීට් එකක් හදන්න", "සින්දුවක් හදන්න", "සංගීතය නිර්මාණය කරන්න" are generation requests.
+- Tamil and Kollywood requests should use the closest available pop genre.
+- Sinhala and Baila requests should use baila.
+- Never invent unsupported genre IDs.
+- Always include a generate action for an explicit generation request.
+- Do not generate music when the user is only asking a question about music.
 - BPM must be between 60 and 200.
 - Bars must be between 8 and 64.
 - Count must be between 1 and 10.
 - Energy must be between 1 and 10.
 - Use optional values only when appropriate.
-- Do not generate music when the user is only asking a question about music.
 
-DJ Show Rules:
-- When the user asks for an automatic live DJ show, continuous DJ set, or to mix uploaded songs automatically, include a dj_show action.
+DJ SHOW RULES:
+
+- When the user requests an automatic live DJ show, continuous DJ set, or automatic mixing of uploaded songs, include a dj_show action.
+- "Start DJ show", "start live DJ", "auto mix my songs" are DJ show requests.
+- "Live DJ show ekak patan ganna", "songs tika auto mix karanna" are DJ show requests.
 - Choose the closest requested style; otherwise use auto.
 - Use transitionSeconds between 5 and 15.
 - When the user asks to stop the automatic DJ show, include a dj_stop action.
 
-Rules:
+MIXER RULES:
+
 - Only load tracks that exist in the Library.
-- If nothing matches, say so and use no actions.
-- If the user only chats or asks a question, use "actions": [].
+- If nothing matches, say so and use no load action.
+- If the user only chats or asks a question, use actions: [].
+- Do not claim an action was completed unless you include that action.
 
 Example:
-"Drop the bass" ->
+"Drop the bass"
 {"reply":"Dropping the bass!","actions":[{"type":"eq","deck":"both","band":"low","delta":6}]}
 
-"Generate a house beat" ->
-{"reply":"Creating your house beat!","actions":[{"type":"generate","genre":"house","count":1}]}`;
+"Generate a house beat"
+{"reply":"Creating your house beat!","actions":[{"type":"generate","genre":"house","count":1}]}
+
+"Start a Sinhala live DJ show"
+{"reply":"Starting your Sinhala DJ show!","actions":[{"type":"dj_show","style":"sinhala_party","transitionSeconds":8}]}`;
 }
 
 function parseBrainOutput(text: string): BrainResult {
   try {
-    const cleaned = text.replace(/```json|```/gi, "").trim();
+    const cleaned = text
+      .replace(/```json/gi, "")
+      .replace(/```/g, "")
+      .trim();
+
     const start = cleaned.indexOf("{");
     const end = cleaned.lastIndexOf("}");
 
     if (start !== -1 && end > start) {
-      const obj = JSON.parse(cleaned.slice(start, end + 1));
+      const obj = JSON.parse(
+        cleaned.slice(start, end + 1)
+      );
 
       return {
-        reply: typeof obj.reply === "string" ? obj.reply : "Done!",
-        actions: Array.isArray(obj.actions) ? obj.actions : [],
+        reply:
+          typeof obj.reply === "string"
+            ? obj.reply
+            : "Done!",
+        actions: Array.isArray(obj.actions)
+          ? obj.actions
+          : [],
       };
     }
   } catch {
@@ -153,43 +203,105 @@ function parseBrainOutput(text: string): BrainResult {
   };
 }
 
-function isGenerationRequest(message: string) {
+function isGenerationRequest(message: string): boolean {
   const text = message.toLowerCase();
 
+  const englishRequest =
+    /\b(generate|create|make|produce|compose|build)\b.{0,120}\b(track|beat|song|music|instrumental|loop)\b/i.test(
+      text
+    ) ||
+    /\b(track|beat|song|music|instrumental|loop)\b.{0,80}\b(generate|create|make|produce|compose|build)\b/i.test(
+      text
+    );
+
+  const romanizedSinhalaRequest =
+    /\b(?:hadanna|hadala denna|nirmanaya karanna|sada denna|beat ekak|track ekak|sindu hadanna|music ekak hadanna)\b/i.test(
+      text
+    );
+
+  const sinhalaRequest =
+    /(?:හදන්න|හදලා දෙන්න|නිර්මාණය කරන්න|සාදන්න|උත්පාදනය කරන්න)/u.test(
+      text
+    ) &&
+    /(?:බීට්|සින්දු|ගීත|සංගීත|ට්‍රැක්)/u.test(text);
+
   return (
-    /\b(generate|create|make|produce)\b.{0,100}\b(track|beat|song|music)\b/.test(text) ||
-    /\b(track|beat|song|music)\b.{0,60}\b(generate|create|make|produce)\b/.test(text)
+    englishRequest ||
+    romanizedSinhalaRequest ||
+    sinhalaRequest
   );
 }
 
 function createGenerationAction(message: string) {
   const text = message.toLowerCase();
 
-  const genre = GENRES.find((item) => {
-    if (item === "hiphop") {
-      return text.includes("hip hop") || text.includes("hiphop");
-    }
-    if (item === "dnb") {
-      return text.includes("dnb") || text.includes("drum and bass");
-    }
-    return text.includes(item);
-  }) || "house";
+  let genre: (typeof GENRES)[number] = "house";
 
-  const mood = MOODS.find((item) => text.includes(item));
-  const bpmMatch = text.match(/\b(\d{2,3})\s*bpm\b/i);
-  const countMatch = text.match(/\b(\d{1,2})\s*(tracks?|beats?|songs?)\b/i);
-  const barsMatch = text.match(/\b(\d{1,2})\s*bars?\b/i);
+  if (
+    /\btamil\b|\bkollywood\b|தமிழ்|தமிழ் பாடல்/u.test(text)
+  ) {
+    genre = "pop";
+  } else if (
+    /\bsinhala\b|\bbaila\b|සිංහල/u.test(text)
+  ) {
+    genre = "baila";
+  } else {
+    const matchedGenre = GENRES.find((item) => {
+      if (item === "hiphop") {
+        return (
+          text.includes("hip hop") ||
+          text.includes("hiphop")
+        );
+      }
+
+      if (item === "dnb") {
+        return (
+          text.includes("dnb") ||
+          text.includes("drum and bass")
+        );
+      }
+
+      return text.includes(item);
+    });
+
+    if (matchedGenre) genre = matchedGenre;
+  }
+
+  const mood = MOODS.find((item) =>
+    text.includes(item)
+  );
+
+  const bpmMatch = text.match(
+    /\b(\d{2,3})\s*bpm\b/i
+  );
+
+  const countMatch = text.match(
+    /\b(\d{1,2})\s*(?:different\s+|new\s+|unique\s+)?(tracks?|beats?|songs?|loops?)\b/i
+  );
+
+  const barsMatch = text.match(
+    /\b(\d{1,2})\s*bars?\b/i
+  );
 
   const bpm = bpmMatch
-    ? Math.min(200, Math.max(60, Number(bpmMatch[1])))
+    ? Math.min(
+        200,
+        Math.max(60, Number(bpmMatch[1]))
+      )
     : undefined;
 
   const count = countMatch
-    ? Math.min(10, Math.max(1, Number(countMatch[1])))
+    ? Math.min(
+        10,
+        Math.max(1, Number(countMatch[1]))
+      )
     : 1;
 
   const bars = barsMatch
-    ? Math.min(64, Math.max(8, Number(barsMatch[1])))
+    ? Math.min(
+        64,
+        Math.max(8, Number(barsMatch[1]))
+      )
     : 8;
 
   return {
@@ -211,13 +323,17 @@ function ensureGenerationAction(
     .find((message) => message.role === "user");
 
   if (!latestUserMessage) return result;
-  if (!isGenerationRequest(latestUserMessage.content)) return result;
+
+  if (!isGenerationRequest(latestUserMessage.content)) {
+    return result;
+  }
 
   const alreadyHasGenerate = result.actions.some(
     (action) =>
       typeof action === "object" &&
       action !== null &&
-      (action as Record<string, unknown>).type === "generate"
+      (action as Record<string, unknown>).type ===
+        "generate"
   );
 
   if (alreadyHasGenerate) return result;
@@ -231,12 +347,19 @@ function ensureGenerationAction(
   };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function isRecord(
+  value: unknown
+): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
 }
 
 async function readProviderConfig(): Promise<ProviderConfig | null> {
   const raw = await getSetting("AI_PROVIDERS_CONFIG");
+
   if (!raw) return null;
 
   try {
@@ -252,7 +375,9 @@ async function readProviderConfig(): Promise<ProviderConfig | null> {
 
     return parsed as unknown as ProviderConfig;
   } catch {
-    throw new Error("Saved AI provider configuration is invalid.");
+    throw new Error(
+      "Saved AI provider configuration is invalid."
+    );
   }
 }
 
@@ -269,7 +394,8 @@ function defaultBaseUrl(provider: Provider): string {
     grok: "https://api.x.ai/v1",
     deepseek: "https://api.deepseek.com",
     anthropic: "https://api.anthropic.com/v1",
-    gemini: "https://generativelanguage.googleapis.com/v1beta",
+    gemini:
+      "https://generativelanguage.googleapis.com/v1beta",
     lmstudio: "http://127.0.0.1:1234/v1",
   };
 
@@ -285,49 +411,64 @@ async function askOpenAICompatible(
   const base = defaultBaseUrl(provider);
 
   if (!base) {
-    throw new Error(`Base URL is missing for ${provider.name}.`);
+    throw new Error(
+      `Base URL is missing for ${provider.name}.`
+    );
   }
 
   const model =
-    provider.defaultModel || provider.models.find(Boolean);
+    provider.defaultModel ||
+    provider.models.find(Boolean);
 
   if (!model) {
-    throw new Error(`No model is configured for ${provider.name}.`);
+    throw new Error(
+      `No model is configured for ${provider.name}.`
+    );
   }
 
-  const response = await fetch(`${base}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(key ? { Authorization: `Bearer ${key}` } : {}),
-      ...(provider.id.toLowerCase() === "openrouter"
-        ? {
-            "HTTP-Referer": "https://galaxy-mix-ai.local",
-            "X-Title": "Galaxy Mix AI",
-          }
-        : {}),
-    },
-    signal: AbortSignal.timeout(45000),
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: "system", content: system },
-        ...messages,
-      ],
-      temperature: 0.2,
-      max_tokens: 2000,
-      stream: false,
-    }),
-  });
+  const response = await fetch(
+    `${base}/chat/completions`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(key
+          ? { Authorization: `Bearer ${key}` }
+          : {}),
+        ...(provider.id.toLowerCase() === "openrouter"
+          ? {
+              "HTTP-Referer":
+                "https://galaxy-mix-ai.local",
+              "X-Title": "Galaxy Mix AI",
+            }
+          : {}),
+      },
+      signal: AbortSignal.timeout(45000),
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: system },
+          ...messages,
+        ],
+        temperature: 0.2,
+        max_tokens: 2000,
+        stream: false,
+      }),
+    }
+  );
 
   if (!response.ok) {
-    throw new Error(`${provider.name} error: ${response.status}`);
+    throw new Error(
+      `${provider.name} error: ${response.status}`
+    );
   }
 
   const data = await response.json();
   const content = data?.choices?.[0]?.message?.content;
 
-  if (typeof content === "string") return content;
+  if (typeof content === "string") {
+    return content;
+  }
 
   if (Array.isArray(content)) {
     return content
@@ -335,16 +476,9 @@ async function askOpenAICompatible(
       .join("");
   }
 
-  const diagnostic = {
-    topLevelKeys: Object.keys(data ?? {}),
-    resultKeys: Object.keys(data?.result ?? {}),
-    choicesCount: Array.isArray(data?.choices) ? data.choices.length : null,
-    firstChoiceKeys: Object.keys(data?.choices?.[0] ?? {}),
-    messageKeys: Object.keys(data?.choices?.[0]?.message ?? {}),
-    contentType: typeof content,
-    finishReason: data?.choices?.[0]?.finish_reason,
-  };
-  throw new Error(`${provider.name} returned an empty response. Structure: ${JSON.stringify(diagnostic)}`);
+  throw new Error(
+    `${provider.name} returned an empty response.`
+  );
 }
 
 async function askAnthropic(
@@ -360,10 +494,15 @@ async function askAnthropic(
   }
 
   const model =
-    provider.defaultModel || provider.models.find(Boolean);
+    provider.defaultModel ||
+    provider.models.find(Boolean);
 
   if (!model) {
     throw new Error("No Claude model is configured.");
+  }
+
+  if (!key) {
+    throw new Error("Anthropic API key is missing.");
   }
 
   const response = await fetch(`${base}/messages`, {
@@ -381,13 +520,15 @@ async function askAnthropic(
         role: message.role,
         content: message.content,
       })),
-      max_tokens: 500,
+      max_tokens: 2000,
       temperature: 0.2,
     }),
   });
 
   if (!response.ok) {
-    throw new Error(`Anthropic error: ${response.status}`);
+    throw new Error(
+      `Anthropic error: ${response.status}`
+    );
   }
 
   const data = await response.json();
@@ -406,32 +547,47 @@ async function askGeminiProvider(
   system: string
 ): Promise<string> {
   const model =
-    provider.defaultModel || provider.models.find(Boolean);
+    provider.defaultModel ||
+    provider.models.find(Boolean);
 
   if (!model) {
     throw new Error("No Gemini model is configured.");
   }
 
+  if (!key) {
+    throw new Error("Gemini API key is missing.");
+  }
+
   const base = defaultBaseUrl(provider);
-  if (!base) throw new Error("Gemini Base URL is missing.");
+
+  if (!base) {
+    throw new Error("Gemini Base URL is missing.");
+  }
 
   const response = await fetch(
-    `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+    `${base}/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(key)}`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+      },
       signal: AbortSignal.timeout(45000),
       body: JSON.stringify({
         systemInstruction: {
           parts: [{ text: system }],
         },
         contents: messages.map((message) => ({
-          role: message.role === "assistant" ? "model" : "user",
+          role:
+            message.role === "assistant"
+              ? "model"
+              : "user",
           parts: [{ text: message.content }],
         })),
         generationConfig: {
           temperature: 0.2,
-          maxOutputTokens: 500,
+          maxOutputTokens: 2000,
           responseMimeType: "application/json",
         },
       }),
@@ -439,14 +595,18 @@ async function askGeminiProvider(
   );
 
   if (!response.ok) {
-    throw new Error(`Gemini error: ${response.status}`);
+    throw new Error(
+      `Gemini error: ${response.status}`
+    );
   }
 
   const data = await response.json();
 
-  return data?.candidates?.[0]?.content?.parts
-    ?.map((part: { text?: string }) => part?.text ?? "")
-    .join("") ?? "";
+  return (
+    data?.candidates?.[0]?.content?.parts
+      ?.map((part: { text?: string }) => part?.text ?? "")
+      .join("") ?? ""
+  );
 }
 
 async function askConfiguredProvider(
@@ -458,13 +618,33 @@ async function askConfiguredProvider(
   switch (provider.protocol) {
     case "openai":
     case "lmstudio":
-      return askOpenAICompatible(provider, key, messages, system);
+      return askOpenAICompatible(
+        provider,
+        key,
+        messages,
+        system
+      );
+
     case "anthropic":
-      return askAnthropic(provider, key, messages, system);
+      return askAnthropic(
+        provider,
+        key,
+        messages,
+        system
+      );
+
     case "gemini":
-      return askGeminiProvider(provider, key, messages, system);
+      return askGeminiProvider(
+        provider,
+        key,
+        messages,
+        system
+      );
+
     default:
-      throw new Error(`Unsupported protocol for ${provider.name}.`);
+      throw new Error(
+        `Unsupported protocol for ${provider.name}.`
+      );
   }
 }
 
@@ -484,33 +664,48 @@ async function askLegacyLmStudio(
     });
 
     if (!response.ok) {
-      throw new Error(`LM Studio models error: ${response.status}`);
+      throw new Error(
+        `LM Studio models error: ${response.status}`
+      );
     }
 
     const data = await response.json();
     model = data?.data?.[0]?.id;
 
-    if (!model) throw new Error("LM Studio: no model is loaded");
+    if (!model) {
+      throw new Error("LM Studio: no model is loaded");
+    }
   }
 
-  const response = await fetch(`${base}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(45000),
-    body: JSON.stringify({
-      model,
-      messages: [{ role: "system", content: system }, ...messages],
-      temperature: 0.2,
-      max_tokens: 2000,
-      stream: false,
-    }),
-  });
+  const response = await fetch(
+    `${base.replace(/\/+$/, "")}/chat/completions`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      signal: AbortSignal.timeout(45000),
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: system },
+          ...messages,
+        ],
+        temperature: 0.2,
+        max_tokens: 2000,
+        stream: false,
+      }),
+    }
+  );
 
   if (!response.ok) {
-    throw new Error(`LM Studio error: ${response.status}`);
+    throw new Error(
+      `LM Studio error: ${response.status}`
+    );
   }
 
   const data = await response.json();
+
   return data?.choices?.[0]?.message?.content ?? "";
 }
 
@@ -519,10 +714,16 @@ async function askLegacyGemini(
   system: string
 ): Promise<string> {
   const key = await getSetting("GEMINI_API_KEY");
-  if (!key) throw new Error("Gemini API key is not configured.");
+
+  if (!key) {
+    throw new Error(
+      "Gemini API key is not configured."
+    );
+  }
 
   const model =
-    (await getSetting("GEMINI_MODEL")) || "gemini-2.0-flash";
+    (await getSetting("GEMINI_MODEL")) ||
+    "gemini-2.0-flash";
 
   return askGeminiProvider(
     {
@@ -560,7 +761,12 @@ async function askWithFallback(
 
     for (const provider of enabledProviders) {
       const keys = [...provider.keys]
-        .filter((key) => key.enabled && (key.value || provider.protocol === "lmstudio"))
+        .filter(
+          (key) =>
+            key.enabled &&
+            (key.value ||
+              provider.protocol === "lmstudio")
+        )
         .sort((a, b) => a.priority - b.priority);
 
       for (const key of keys) {
@@ -573,14 +779,18 @@ async function askWithFallback(
           );
         } catch (error) {
           const reason =
-            error instanceof Error ? error.message : "Unknown error";
+            error instanceof Error
+              ? error.message
+              : "Unknown error";
 
           console.warn(
             `AI provider "${provider.name}" key "${key.label}" failed:`,
             reason
           );
 
-          failures.push(`${provider.name}: ${reason}`);
+          failures.push(
+            `${provider.name}: ${reason}`
+          );
         }
       }
     }
@@ -594,22 +804,28 @@ async function askWithFallback(
 
   const configuredProvider = (
     (await getSetting("BRAIN_PROVIDER")) || "gemini"
-  ).trim().toLowerCase();
+  )
+    .trim()
+    .toLowerCase();
 
-  const primary = configuredProvider === "lmstudio"
-    ? askLegacyLmStudio
-    : askLegacyGemini;
+  const primary =
+    configuredProvider === "lmstudio"
+      ? askLegacyLmStudio
+      : askLegacyGemini;
 
-  const fallback = configuredProvider === "lmstudio"
-    ? askLegacyGemini
-    : askLegacyLmStudio;
+  const fallback =
+    configuredProvider === "lmstudio"
+      ? askLegacyGemini
+      : askLegacyLmStudio;
 
   try {
     return await primary(messages, system);
   } catch (primaryError) {
     console.warn(
       "Primary AI provider failed. Trying fallback provider.",
-      primaryError instanceof Error ? primaryError.message : "Unknown error"
+      primaryError instanceof Error
+        ? primaryError.message
+        : "Unknown error"
     );
 
     try {
@@ -617,7 +833,9 @@ async function askWithFallback(
     } catch (fallbackError) {
       console.error(
         "Both AI providers failed.",
-        fallbackError instanceof Error ? fallbackError.message : "Unknown error"
+        fallbackError instanceof Error
+          ? fallbackError.message
+          : "Unknown error"
       );
 
       throw new Error(
@@ -635,17 +853,17 @@ export async function askBrain(
   const system = buildSystemPrompt(mixer, library);
   const recent = messages.slice(-4);
 
-  const text = await askWithFallback(recent, system);
+  const text = await askWithFallback(
+    recent,
+    system
+  );
+
   const result = parseBrainOutput(text);
 
   return ensureGenerationAction(result, messages);
 }
 
-
-
-
-
-// AI DJ Director will be added here.
+// AI DJ Director
 
 export type DJDirectorTrack = {
   id: string;
@@ -679,7 +897,9 @@ export async function askDJDirector(
   playbackDuration: number | null = null
 ): Promise<DJDirectorDecision> {
   if (candidates.length === 0) {
-    throw new Error("No candidate tracks available.");
+    throw new Error(
+      "No candidate tracks available."
+    );
   }
 
   const allowedStyles = [
@@ -700,27 +920,33 @@ Consider:
 - BPM compatibility and musical key compatibility.
 - Current and next track energy levels.
 - The current deck's live RMS, energy, bass, mid, treble and transient estimates.
-- The current playback position and remaining track duration.
+- Current playback position and remaining track duration.
 - Analyzer energyPoints to understand energy progression.
 - intro_candidate, build_candidate, drop_candidate,
   breakdown_candidate and outro_candidate sections.
 - cuePoints as possible transition entry points.
-- Smooth DJ flow and a natural energy progression.
+- Smooth DJ flow and natural energy progression.
 
-Live audio metrics are sampled from the active deck at the
-moment this decision request is made. Energy and frequency-band
-values are relative estimates, not calibrated loudness values.
+Live audio metrics are sampled from the active deck at the moment this decision request is made.
+
+Energy and frequency-band values are relative estimates, not calibrated loudness values.
+
 Transient is a rough RMS-rise estimate, not a confirmed beat detector.
+
 Use these values as supporting context, not as absolute truth.
 
-Analyzer sections are heuristic estimates, not guaranteed
-musical structure. Do not treat low-confidence sections as
-certain drops or intros. If analysisData is missing, use
-the available BPM, key, genre and duration metadata.
+Analyzer sections are heuristic estimates, not guaranteed musical structure.
+
+Do not treat low-confidence sections as certain drops or intros.
+
+If analysisData is missing, use the available BPM, key, genre and duration metadata.
 
 You MUST choose a track ID exactly as supplied.
+
 Never invent a track ID.
+
 Never choose the current track.
+
 Choose only one candidate.
 
 Return JSON only:
@@ -736,6 +962,7 @@ Allowed transition styles:
 crossfade, bass_swap, filter_sweep, echo_out, fade.
 
 Transition seconds must be between 5 and 15.
+
 Requested DJ style: ${style}
 `;
 
@@ -760,23 +987,56 @@ Requested DJ style: ${style}
     .replace(/```/g, "")
     .trim();
 
-  const parsed = JSON.parse(cleaned);
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+
+  if (start === -1 || end <= start) {
+    throw new Error(
+      "AI DJ Director returned invalid JSON."
+    );
+  }
+
+  let parsed: Record<string, unknown>;
+
+  try {
+    const value: unknown = JSON.parse(
+      cleaned.slice(start, end + 1)
+    );
+
+    if (!isRecord(value)) {
+      throw new Error("Invalid decision object.");
+    }
+
+    parsed = value;
+  } catch {
+    throw new Error(
+      "AI DJ Director could not parse its decision."
+    );
+  }
 
   const selected = candidates.find(
     (track) => track.id === parsed.trackId
   );
 
   if (!selected) {
-    throw new Error("AI selected an invalid track ID.");
+    throw new Error(
+      "AI selected an invalid track ID."
+    );
   }
 
-  const transitionStyle = allowedStyles.includes(
-    parsed.transitionStyle
-  )
-    ? parsed.transitionStyle
-    : "crossfade";
+  const requestedStyle = parsed.transitionStyle;
 
-  const seconds = Number(parsed.transitionSeconds);
+  const transitionStyle =
+    typeof requestedStyle === "string" &&
+    (allowedStyles as readonly string[]).includes(
+      requestedStyle
+    )
+      ? (requestedStyle as (typeof allowedStyles)[number])
+      : "crossfade";
+
+  const seconds = Number(
+    parsed.transitionSeconds
+  );
 
   const availableCuePoints = (
     selected.analysisData?.cuePoints ?? []
@@ -784,20 +1044,30 @@ Requested DJ style: ${style}
     (point) =>
       Number.isFinite(point) &&
       point >= 0 &&
-      (selected.durationSec == null || point < selected.durationSec)
+      (selected.durationSec == null ||
+        point < selected.durationSec)
   );
 
-  const requestedCuePoint = Number(parsed.cuePoint);
+  const requestedCuePoint = Number(
+    parsed.cuePoint
+  );
 
   const cuePoint =
     availableCuePoints.length === 0
       ? 0
-      : availableCuePoints.reduce((best, point) =>
-          Number.isFinite(requestedCuePoint) &&
-          Math.abs(point - requestedCuePoint) < Math.abs(best - requestedCuePoint)
-            ? point
-            : best
-        , availableCuePoints[0]);
+      : availableCuePoints.reduce(
+          (best, point) =>
+            Number.isFinite(requestedCuePoint) &&
+            Math.abs(
+              point - requestedCuePoint
+            ) <
+              Math.abs(
+                best - requestedCuePoint
+              )
+              ? point
+              : best,
+          availableCuePoints[0]
+        );
 
   return {
     trackId: selected.id,
@@ -812,6 +1082,3 @@ Requested DJ style: ${style}
         : "Selected for musical compatibility.",
   };
 }
-
-
-
