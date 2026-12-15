@@ -17,6 +17,7 @@ type AutoDJProps = {
   info: Record<DeckId, DeckInfo>;
   mixer: MixerState;
   loadFile: (id: DeckId, file: File) => Promise<boolean>;
+  seekTo: (id: DeckId, seconds: number) => void;
   setMixer: Dispatch<SetStateAction<MixerState>>;
   resumeAudio: () => void;
   startTransition: (
@@ -36,6 +37,7 @@ export function useAutoDJ({
   info,
   mixer,
   loadFile,
+  seekTo,
   setMixer,
   resumeAudio,
   startTransition,
@@ -126,6 +128,7 @@ export function useAutoDJ({
             typeof t.durationSec === "number"
               ? t.durationSec
               : null,
+          analysisData: t.analysisData && typeof t.analysisData === "object" ? t.analysisData as DJTrack["analysisData"] : null,
         }));
 
       if (!isCurrentRun()) return;
@@ -194,8 +197,9 @@ export function useAutoDJ({
       let nextTrack: DJTrack | null = null;
       let nextTransitionStyle: TransitionId = "crossfade";
       let nextTransitionSeconds = transitionSeconds;
+      let nextCuePoint = 0;
 
-      const selectNext = async (): Promise<{ track: DJTrack; transitionStyle: TransitionId; transitionSeconds: number } | null> => {
+      const selectNext = async (): Promise<{ track: DJTrack; transitionStyle: TransitionId; transitionSeconds: number; cuePoint: number } | null> => {
         const fallback = () =>
           chooseNextDJTrack(
             tracks,
@@ -213,7 +217,7 @@ export function useAutoDJ({
 
         try {
           const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 12000);
+          const timeout = setTimeout(() => controller.abort(), 25000);
 
           try {
             const response = await fetch("/api/dj-director", {
@@ -255,6 +259,11 @@ export function useAutoDJ({
               : "crossfade";
 
             const seconds = Number(data?.decision?.transitionSeconds);
+            const requestedCuePoint = Number(data?.decision?.cuePoint);
+            const validCuePoints = selected.analysisData?.cuePoints ?? [];
+            const cuePoint = validCuePoints.find((point) =>
+              Number.isFinite(requestedCuePoint) && Math.abs(point - requestedCuePoint) < 0.001
+            ) ?? 0;
 
             return {
               track: selected,
@@ -262,6 +271,7 @@ export function useAutoDJ({
               transitionSeconds: Number.isFinite(seconds)
                 ? Math.max(5, Math.min(15, seconds))
                 : transitionSeconds,
+                          cuePoint,
             };
           } finally {
             clearTimeout(timeout);
@@ -269,7 +279,7 @@ export function useAutoDJ({
         } catch (error) {
           console.warn("AI DJ Director fallback:", error);
           const track = fallback();
-          return track ? { track, transitionStyle: "crossfade", transitionSeconds } : null;
+          return track ? { track, transitionStyle: "crossfade", transitionSeconds, cuePoint: 0 } : null;
         }
       };
 
@@ -277,9 +287,11 @@ export function useAutoDJ({
       nextTrack = firstDecision?.track ?? null;
       nextTransitionStyle = firstDecision?.transitionStyle ?? "crossfade";
       nextTransitionSeconds = firstDecision?.transitionSeconds ?? transitionSeconds;
+      nextCuePoint = firstDecision?.cuePoint ?? 0;
 
       if (nextTrack) {
         await loadTrack("B", nextTrack);
+        seekTo("B", nextCuePoint);
       }
 
       while (isCurrentRun()) {
@@ -293,7 +305,7 @@ export function useAutoDJ({
         const remaining =
           activeInfo.duration - activeInfo.position;
 
-        if (remaining <= transitionSeconds + 1) {
+        if (remaining <= nextTransitionSeconds + 1) {
           break;
         }
 
@@ -333,9 +345,11 @@ export function useAutoDJ({
         nextTrack = nextDecision?.track ?? null;
         nextTransitionStyle = nextDecision?.transitionStyle ?? "crossfade";
         nextTransitionSeconds = nextDecision?.transitionSeconds ?? transitionSeconds;
+        nextCuePoint = nextDecision?.cuePoint ?? 0;
 
         if (nextTrack) {
           await loadTrack(otherDeck(activeDeck), nextTrack);
+          seekTo(otherDeck(activeDeck), nextCuePoint);
         }
 
         while (isCurrentRun()) {
@@ -349,7 +363,7 @@ export function useAutoDJ({
           const remaining =
             active.duration - active.position;
 
-          if (remaining <= transitionSeconds + 1) {
+          if (remaining <= nextTransitionSeconds + 1) {
             break;
           }
 
@@ -411,3 +425,7 @@ export function useAutoDJ({
     stop,
   };
 }
+
+
+
+

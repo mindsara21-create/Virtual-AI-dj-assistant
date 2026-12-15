@@ -1,8 +1,8 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { DjEngine } from "@/lib/audio-engine";
+import { DjEngine, type LiveAudioMetrics } from "@/lib/audio-engine";
 import { patchDeck, type DeckId, type MixerState } from "@/lib/mixer";
 
 export type DeckInfo = {
@@ -15,6 +15,15 @@ export type DeckInfo = {
 
 const IDS: DeckId[] = ["A", "B"];
 const emptyInfo: DeckInfo = { position: 0, duration: 0, bpm: null, cue: null, looping: false };
+
+const emptyMetrics: LiveAudioMetrics = {
+  rms: 0,
+  energy: 0,
+  bass: 0,
+  mid: 0,
+  treble: 0,
+  transient: 0,
+};
 
 function snapshot(engine: DjEngine, id: DeckId): DeckInfo {
   const d = engine.decks[id];
@@ -31,6 +40,10 @@ export function useDjEngine(state: MixerState, setState: Dispatch<SetStateAction
   const engineRef = useRef<DjEngine | null>(null);
   const [info, setInfo] = useState<Record<DeckId, DeckInfo>>({ A: emptyInfo, B: emptyInfo });
   const [peaks, setPeaks] = useState<Record<DeckId, number[]>>({ A: [], B: [] });
+  const [liveMetrics, setLiveMetrics] = useState<Record<DeckId, LiveAudioMetrics>>({
+    A: { ...emptyMetrics },
+    B: { ...emptyMetrics },
+  });
 
   // The AudioContext is created on the first user action (browser rules)
   const getEngine = useCallback(() => {
@@ -71,6 +84,10 @@ export function useDjEngine(state: MixerState, setState: Dispatch<SetStateAction
       const engine = engineRef.current;
       if (!engine) return;
       setInfo({ A: snapshot(engine, "A"), B: snapshot(engine, "B") });
+      setLiveMetrics({
+        A: engine.decks.A.getLiveMetrics(),
+        B: engine.decks.B.getLiveMetrics(),
+      });
     }, 200);
     return () => clearInterval(timer);
   }, []);
@@ -83,6 +100,10 @@ export function useDjEngine(state: MixerState, setState: Dispatch<SetStateAction
         setState((prev) => patchDeck(prev, id, { title: file.name, playing: false }));
         setPeaks((prev) => ({ ...prev, [id]: engine.decks[id].peaks }));
         setInfo((prev) => ({ ...prev, [id]: snapshot(engine, id) }));
+        setLiveMetrics((prev) => ({
+          ...prev,
+          [id]: engine.decks[id].getLiveMetrics(),
+        }));
         return true;
       } catch {
         alert("Could not read this file. Please try an mp3, wav or ogg file.");
@@ -160,6 +181,7 @@ export function useDjEngine(state: MixerState, setState: Dispatch<SetStateAction
   return {
     info,
     peaks,
+    liveMetrics,
     resumeAudio: () => { getEngine(); },
     loadFile,
     seekBy,
@@ -174,3 +196,4 @@ export function useDjEngine(state: MixerState, setState: Dispatch<SetStateAction
     sync,
   };
 }
+

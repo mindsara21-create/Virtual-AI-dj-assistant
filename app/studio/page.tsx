@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -134,6 +134,7 @@ export default function StudioPage() {
     info,
     mixer,
     loadFile,
+    seekTo: dj.seekTo,
     setMixer,
     resumeAudio: dj.resumeAudio,
     startTransition,
@@ -549,3 +550,4 @@ export default function StudioPage() {
     </main>
   );
 }
+

@@ -1,4 +1,5 @@
-import { getSetting } from "@/lib/settings";
+﻿import { getSetting } from "@/lib/settings";
+import type { TrackAnalysisData } from "@/lib/analyze";
 
 export type ChatMessage = {
   role: "user" | "assistant";
@@ -652,6 +653,7 @@ export type DJDirectorTrack = {
   genre: string | null;
   musicalKey: string | null;
   durationSec: number | null;
+  analysisData?: TrackAnalysisData | null;
 };
 
 export type DJDirectorDecision = {
@@ -663,6 +665,7 @@ export type DJDirectorDecision = {
     | "echo_out"
     | "fade";
   transitionSeconds: number;
+  cuePoint: number;
   reason: string;
 };
 
@@ -687,8 +690,21 @@ export async function askDJDirector(
 You are the AI DJ Director for Galaxy Mix AI.
 
 Choose the best next track from the supplied candidates.
-Consider musical style, BPM compatibility, musical key,
-energy and smooth DJ flow.
+
+Consider:
+- Musical style and genre compatibility.
+- BPM compatibility and musical key compatibility.
+- Current and next track energy levels.
+- Analyzer energyPoints to understand energy progression.
+- intro_candidate, build_candidate, drop_candidate,
+  breakdown_candidate and outro_candidate sections.
+- cuePoints as possible transition entry points.
+- Smooth DJ flow and a natural energy progression.
+
+Analyzer sections are heuristic estimates, not guaranteed
+musical structure. Do not treat low-confidence sections as
+certain drops or intros. If analysisData is missing, use
+the available BPM, key, genre and duration metadata.
 
 You MUST choose a track ID exactly as supplied.
 Never invent a track ID.
@@ -700,6 +716,7 @@ Return JSON only:
   "trackId": "candidate-id",
   "transitionStyle": "crossfade",
   "transitionSeconds": 8,
+  "cuePoint": 0,
   "reason": "Short explanation"
 }
 
@@ -746,15 +763,40 @@ Requested DJ style: ${style}
 
   const seconds = Number(parsed.transitionSeconds);
 
+  const availableCuePoints = (
+    selected.analysisData?.cuePoints ?? []
+  ).filter(
+    (point) =>
+      Number.isFinite(point) &&
+      point >= 0 &&
+      (selected.durationSec == null || point < selected.durationSec)
+  );
+
+  const requestedCuePoint = Number(parsed.cuePoint);
+
+  const cuePoint =
+    availableCuePoints.length === 0
+      ? 0
+      : availableCuePoints.reduce((best, point) =>
+          Number.isFinite(requestedCuePoint) &&
+          Math.abs(point - requestedCuePoint) < Math.abs(best - requestedCuePoint)
+            ? point
+            : best
+        , availableCuePoints[0]);
+
   return {
     trackId: selected.id,
     transitionStyle,
     transitionSeconds: Number.isFinite(seconds)
       ? Math.max(5, Math.min(15, seconds))
       : 8,
+    cuePoint,
     reason:
       typeof parsed.reason === "string"
         ? parsed.reason.slice(0, 200)
         : "Selected for musical compatibility.",
   };
 }
+
+
+

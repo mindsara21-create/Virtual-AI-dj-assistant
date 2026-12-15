@@ -1,5 +1,6 @@
 ﻿
 import type { DeckId } from "@/lib/mixer";
+import type { TrackAnalysisData } from "@/lib/analyze";
 
 export type DJStyle =
   | "auto"
@@ -17,6 +18,7 @@ export type DJTrack = {
   genre: string | null;
   musicalKey: string | null;
   durationSec: number | null;
+  analysisData?: TrackAnalysisData | null;
 };
 
 export type DJShowAction = {
@@ -277,3 +279,5 @@ export function chooseNextDJTrack(
     return scoreB - scoreA;
   })[0];
 }
+
+

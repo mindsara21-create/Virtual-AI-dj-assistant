@@ -1,7 +1,16 @@
-import type { DeckId, MixerState } from "@/lib/mixer";
+﻿import type { DeckId, MixerState } from "@/lib/mixer";
 import { detectBpm } from "@/lib/analyze";
 
 const PEAK_COUNT = 700;
+
+export type LiveAudioMetrics = {
+  rms: number;
+  energy: number;
+  bass: number;
+  mid: number;
+  treble: number;
+  transient: number;
+};
 
 // Waveform: the loudest point of each small slice of the song
 function computePeaks(buffer: AudioBuffer): number[] {
@@ -37,6 +46,11 @@ export class Deck {
   readonly high: BiquadFilterNode;
   readonly filter: BiquadFilterNode;
   readonly gain: GainNode;
+  readonly analyser: AnalyserNode;
+
+  private frequencyData: Uint8Array<ArrayBuffer>;
+  private timeDomainData: Float32Array<ArrayBuffer>;
+  private previousRms = 0;
   readonly echoSend: GainNode;
   readonly delay: DelayNode;
   readonly feedback: GainNode;
@@ -69,6 +83,15 @@ export class Deck {
 
     this.gain = ctx.createGain();
 
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    this.analyser.smoothingTimeConstant = 0.65;
+    this.analyser.minDecibels = -90;
+    this.analyser.maxDecibels = -10;
+
+    this.frequencyData = new Uint8Array(this.analyser.frequencyBinCount);
+    this.timeDomainData = new Float32Array(this.analyser.fftSize);
+
     // Echo: a delay with feedback. Its output goes straight to the master, so
     // the echo keeps ringing even after the deck itself is faded out.
     this.echoSend = ctx.createGain();
@@ -83,12 +106,81 @@ export class Deck {
     this.high.connect(this.filter);
     this.filter.connect(this.gain);
     this.gain.connect(destination);
+    this.gain.connect(this.analyser);
 
     this.filter.connect(this.echoSend);
     this.echoSend.connect(this.delay);
     this.delay.connect(this.feedback);
     this.feedback.connect(this.delay);
     this.delay.connect(destination);
+  }
+
+  getLiveMetrics(): LiveAudioMetrics {
+    if (!this.buffer || !this.playing) {
+      this.previousRms = 0;
+      return {
+        rms: 0,
+        energy: 0,
+        bass: 0,
+        mid: 0,
+        treble: 0,
+        transient: 0,
+      };
+    }
+
+    this.analyser.getFloatTimeDomainData(this.timeDomainData);
+    this.analyser.getByteFrequencyData(this.frequencyData);
+
+    let squareSum = 0;
+
+    for (const sample of this.timeDomainData) {
+      squareSum += sample * sample;
+    }
+
+    const rms = Math.sqrt(squareSum / this.timeDomainData.length);
+    const transient = Math.min(
+      100,
+      Math.max(0, rms - this.previousRms) * 500
+    );
+
+    this.previousRms = rms;
+
+    const binHz = this.ctx.sampleRate / this.analyser.fftSize;
+
+    let bassSum = 0;
+    let midSum = 0;
+    let trebleSum = 0;
+    let bassCount = 0;
+    let midCount = 0;
+    let trebleCount = 0;
+
+    for (let i = 0; i < this.frequencyData.length; i++) {
+      const frequency = i * binHz;
+      const value = this.frequencyData[i];
+
+      if (frequency >= 30 && frequency < 250) {
+        bassSum += value;
+        bassCount++;
+      } else if (frequency >= 250 && frequency < 4000) {
+        midSum += value;
+        midCount++;
+      } else if (frequency >= 4000 && frequency <= 16000) {
+        trebleSum += value;
+        trebleCount++;
+      }
+    }
+
+    const average = (sum: number, count: number) =>
+      count > 0 ? (sum / count / 255) * 100 : 0;
+
+    return {
+      rms,
+      energy: Math.min(100, rms * 200),
+      bass: average(bassSum, bassCount),
+      mid: average(midSum, midCount),
+      treble: average(trebleSum, trebleCount),
+      transient,
+    };
   }
 
   get duration() {
@@ -330,3 +422,4 @@ export class DjEngine {
     });
   }
 }
+

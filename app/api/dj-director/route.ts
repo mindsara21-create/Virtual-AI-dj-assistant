@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
-import { desc, eq, notInArray } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/db";
 import { tracks } from "@/db/schema";
-import { askDJDirector } from "@/lib/brain";
+import { askDJDirector, type DJDirectorTrack } from "@/lib/brain";
+import { chooseNextDJTrack, isDJStyle, type DJTrack } from "@/lib/auto-dj";
 
 export async function POST(req: Request) {
   try {
@@ -43,6 +44,7 @@ export async function POST(req: Request) {
         genre: tracks.genre,
         musicalKey: tracks.musicalKey,
         durationSec: tracks.durationSec,
+        analysisData: tracks.analysisData,
       })
       .from(tracks)
       .where(eq(tracks.userId, session.user.id))
@@ -60,12 +62,29 @@ export async function POST(req: Request) {
       );
     }
 
-    const usedSet = new Set(usedIds);
+    const usedSet = new Set<string>(usedIds as string[]);
     usedSet.add(currentTrackId);
 
-    const candidates = userTracks.filter(
-      (track) => !usedSet.has(track.id)
-    );
+    const djStyle = isDJStyle(style) ? style : "auto";
+    const shortlist: DJTrack[] = [];
+    const selectionIds = new Set<string>(usedSet);
+
+    for (let i = 0; i < 8; i++) {
+      const next = chooseNextDJTrack(
+        userTracks as DJTrack[],
+        currentTrack.bpm,
+        selectionIds,
+        djStyle,
+        currentTrack.musicalKey
+      );
+
+      if (!next) break;
+
+      shortlist.push(next);
+      selectionIds.add(next.id);
+    }
+
+    const candidates = shortlist;
 
     if (candidates.length === 0) {
       return NextResponse.json(
@@ -75,8 +94,8 @@ export async function POST(req: Request) {
     }
 
     const decision = await askDJDirector(
-      currentTrack,
-      candidates,
+      currentTrack as DJDirectorTrack,
+      candidates as DJDirectorTrack[],
       style.slice(0, 40)
     );
 
