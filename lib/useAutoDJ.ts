@@ -11,10 +11,12 @@ import {
 } from "@/lib/auto-dj";
 import type { DeckId, MixerState } from "@/lib/mixer";
 import type { DeckInfo } from "@/lib/useDjEngine";
+import type { LiveAudioMetrics } from "@/lib/audio-engine";
 import type { TransitionId } from "@/lib/transitions";
 
 type AutoDJProps = {
   info: Record<DeckId, DeckInfo>;
+  liveMetrics: Record<DeckId, LiveAudioMetrics>;
   mixer: MixerState;
   loadFile: (id: DeckId, file: File) => Promise<boolean>;
   seekTo: (id: DeckId, seconds: number) => void;
@@ -35,6 +37,7 @@ const wait = (ms: number) =>
 
 export function useAutoDJ({
   info,
+  liveMetrics,
   mixer,
   loadFile,
   seekTo,
@@ -48,6 +51,7 @@ export function useAutoDJ({
   const [playedCount, setPlayedCount] = useState(0);
 
   const infoRef = useRef(info);
+  const liveMetricsRef = useRef(liveMetrics);
   const mixerRef = useRef(mixer);
   const runningRef = useRef(false);
   const runIdRef = useRef(0);
@@ -55,6 +59,10 @@ export function useAutoDJ({
   useEffect(() => {
     infoRef.current = info;
   }, [info]);
+
+  useEffect(() => {
+    liveMetricsRef.current = liveMetrics;
+  }, [liveMetrics]);
 
   useEffect(() => {
     mixerRef.current = mixer;
@@ -228,6 +236,9 @@ export function useAutoDJ({
                 currentTrackId: activeTrack.id,
                 usedIds: Array.from(usedIds),
                 style,
+                liveMetrics: liveMetricsRef.current[activeDeck],
+                playbackPosition: infoRef.current[activeDeck].position,
+                playbackDuration: infoRef.current[activeDeck].duration,
               }),
             });
 

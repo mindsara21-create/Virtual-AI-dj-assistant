@@ -6,6 +6,49 @@ import { db } from "@/db";
 import { tracks } from "@/db/schema";
 import { askDJDirector, type DJDirectorTrack } from "@/lib/brain";
 import { chooseNextDJTrack, isDJStyle, type DJTrack } from "@/lib/auto-dj";
+import type { LiveAudioMetrics } from "@/lib/audio-engine";
+
+function readLiveAudioMetrics(value: unknown): LiveAudioMetrics | null {
+  if (!value || typeof value !== "object") return null;
+
+  const source = value as Record<string, unknown>;
+  const readNumber = (
+    key: keyof LiveAudioMetrics,
+    min: number,
+    max: number
+  ): number | null => {
+    const candidate = source[key];
+    if (
+      typeof candidate !== "number" ||
+      !Number.isFinite(candidate) ||
+      candidate < min ||
+      candidate > max
+    ) {
+      return null;
+    }
+    return candidate;
+  };
+
+  const rms = readNumber("rms", 0, 4);
+  const energy = readNumber("energy", 0, 100);
+  const bass = readNumber("bass", 0, 100);
+  const mid = readNumber("mid", 0, 100);
+  const treble = readNumber("treble", 0, 100);
+  const transient = readNumber("transient", 0, 100);
+
+  if (
+    rms === null ||
+    energy === null ||
+    bass === null ||
+    mid === null ||
+    treble === null ||
+    transient === null
+  ) {
+    return null;
+  }
+
+  return { rms, energy, bass, mid, treble, transient };
+}
 
 export async function POST(req: Request) {
   try {
@@ -20,9 +63,28 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = await req.json();
+    const rawBody: unknown = await req.json();
+    const body =
+      rawBody && typeof rawBody === "object"
+        ? rawBody as Record<string, unknown>
+        : {};
+
     const currentTrackId = String(body.currentTrackId ?? "");
     const style = String(body.style ?? "auto");
+    const liveMetrics = readLiveAudioMetrics(body.liveMetrics);
+    const playbackPosition =
+      typeof body.playbackPosition === "number" &&
+      Number.isFinite(body.playbackPosition) &&
+      body.playbackPosition >= 0
+        ? body.playbackPosition
+        : null;
+    const playbackDuration =
+      typeof body.playbackDuration === "number" &&
+      Number.isFinite(body.playbackDuration) &&
+      body.playbackDuration >= 0
+        ? body.playbackDuration
+        : null;
+
     const usedIds = Array.isArray(body.usedIds)
       ? body.usedIds.filter(
           (id: unknown): id is string => typeof id === "string"
@@ -96,7 +158,10 @@ export async function POST(req: Request) {
     const decision = await askDJDirector(
       currentTrack as DJDirectorTrack,
       candidates as DJDirectorTrack[],
-      style.slice(0, 40)
+      style.slice(0, 40),
+      liveMetrics,
+      playbackPosition,
+      playbackDuration
     );
 
     return NextResponse.json({

@@ -1,4 +1,4 @@
-﻿
+
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -53,7 +53,7 @@ export default function StudioPage() {
   const [autoDownloadLoaded, setAutoDownloadLoaded] = useState(false);
 
   const dj = useDjEngine(mixer, setMixer);
-  const { info, peaks, loadFile } = dj;
+  const { info, peaks, liveMetrics, loadFile } = dj;
 
   // Load saved auto-download preference
   useEffect(() => {
@@ -132,6 +132,7 @@ export default function StudioPage() {
 
   const autoDJ = useAutoDJ({
     info,
+    liveMetrics,
     mixer,
     loadFile,
     seekTo: dj.seekTo,

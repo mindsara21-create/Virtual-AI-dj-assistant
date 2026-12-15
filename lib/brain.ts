@@ -1,5 +1,6 @@
-﻿import { getSetting } from "@/lib/settings";
+import { getSetting } from "@/lib/settings";
 import type { TrackAnalysisData } from "@/lib/analyze";
+import type { LiveAudioMetrics } from "@/lib/audio-engine";
 
 export type ChatMessage = {
   role: "user" | "assistant";
@@ -672,7 +673,10 @@ export type DJDirectorDecision = {
 export async function askDJDirector(
   currentTrack: DJDirectorTrack,
   candidates: DJDirectorTrack[],
-  style: string
+  style: string,
+  liveMetrics: LiveAudioMetrics | null = null,
+  playbackPosition: number | null = null,
+  playbackDuration: number | null = null
 ): Promise<DJDirectorDecision> {
   if (candidates.length === 0) {
     throw new Error("No candidate tracks available.");
@@ -695,11 +699,19 @@ Consider:
 - Musical style and genre compatibility.
 - BPM compatibility and musical key compatibility.
 - Current and next track energy levels.
+- The current deck's live RMS, energy, bass, mid, treble and transient estimates.
+- The current playback position and remaining track duration.
 - Analyzer energyPoints to understand energy progression.
 - intro_candidate, build_candidate, drop_candidate,
   breakdown_candidate and outro_candidate sections.
 - cuePoints as possible transition entry points.
 - Smooth DJ flow and a natural energy progression.
+
+Live audio metrics are sampled from the active deck at the
+moment this decision request is made. Energy and frequency-band
+values are relative estimates, not calibrated loudness values.
+Transient is a rough RMS-rise estimate, not a confirmed beat detector.
+Use these values as supporting context, not as absolute truth.
 
 Analyzer sections are heuristic estimates, not guaranteed
 musical structure. Do not treat low-confidence sections as
@@ -732,6 +744,9 @@ Requested DJ style: ${style}
     content: JSON.stringify({
       currentTrack,
       candidates,
+      liveAudioMetrics: liveMetrics,
+      playbackPositionSec: playbackPosition,
+      playbackDurationSec: playbackDuration,
     }),
   };
 
