@@ -1,4 +1,4 @@
-﻿import type { Dispatch, SetStateAction } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import { clamp, patchDeck, type DeckId, type MixerState } from "@/lib/mixer";
 
 export type TransitionId =
@@ -76,10 +76,10 @@ export async function runTransition(
 
   const from: DeckId = to === "A" ? "B" : "A";
 
-  // Match the incoming deck tempo before starting the transition.
+  // Try BPM sync, but do not stop Auto DJ when tracks are too far apart.
   const syncResult = host.sync(to);
   if (!syncResult.startsWith("Deck " + to + " synced (")) {
-    return syncResult;
+    console.warn("BPM sync skipped; continuing transition:", syncResult);
   }
 
   const start = host.getMixer();

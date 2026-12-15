@@ -217,9 +217,23 @@ export function useAutoDJ({
             activeTrack.musicalKey
           );
 
-        const candidates = tracks.filter(
+        let candidates = tracks.filter(
           (track) => !usedIds.has(track.id)
         );
+
+        // All tracks have been played: start a new cycle.
+        if (candidates.length === 0) {
+          usedIds.clear();
+
+          // Avoid immediately repeating the current track when alternatives exist.
+          if (tracks.length > 1) {
+            usedIds.add(activeTrack.id);
+          }
+
+          candidates = tracks.filter(
+            (track) => !usedIds.has(track.id)
+          );
+        }
 
         if (candidates.length === 0) return null;
 
