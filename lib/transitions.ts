@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+﻿import type { Dispatch, SetStateAction } from "react";
 import { clamp, patchDeck, type DeckId, type MixerState } from "@/lib/mixer";
 
 export type TransitionId =
@@ -75,6 +75,13 @@ export async function runTransition(
   if (!host.hasTrack(to)) return `Load a track on Deck ${to} first.`;
 
   const from: DeckId = to === "A" ? "B" : "A";
+
+  // Match the incoming deck tempo before starting the transition.
+  const syncResult = host.sync(to);
+  if (!syncResult.startsWith("Deck " + to + " synced (")) {
+    return syncResult;
+  }
+
   const start = host.getMixer();
   const S = clamp(seconds, 1, 60);
   const target = to === "A" ? 0 : 100;
@@ -85,7 +92,6 @@ export async function runTransition(
   // Start the new deck from its cue point, with its tempo matched to the old deck
   const begin = () => {
     if (host.hasCue(to)) host.goCue(to);
-    host.sync(to);
     host.setMixer((m) => patchDeck(m, to, { playing: true }));
   };
 

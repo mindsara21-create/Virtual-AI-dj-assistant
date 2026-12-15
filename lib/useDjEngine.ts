@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
@@ -172,7 +172,9 @@ export function useDjEngine(state: MixerState, setState: Dispatch<SetStateAction
         return `Cannot sync: it would need ${tempo.toFixed(1)}% (the limit is 16%).`;
       }
 
-      setState((prev) => patchDeck(prev, to, { tempo }));
+      // Apply the matched tempo immediately to the audio engine.
+    engine.decks[to].setRate(1 + tempo / 100);
+    setState((prev) => patchDeck(prev, to, { tempo }));
       return `Deck ${to} synced (${(target.bpm * (1 + tempo / 100)).toFixed(1)} BPM).`;
     },
     [setState]
